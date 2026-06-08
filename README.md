@@ -75,7 +75,7 @@ python run_autopilot.py
 ### CLI arguments
 
 ```
-python run_autopilot.py [--agent 1-5] [--no-pygame] [--speed fast|normal|slow]
+python run_autopilot.py [--agent 1-5] [--no-pygame] [--speed fast|normal|slow] [--virtual-display]
 ```
 
 | Argument | Description |
@@ -84,6 +84,7 @@ python run_autopilot.py [--agent 1-5] [--no-pygame] [--speed fast|normal|slow]
 | `--no-pygame` | Run without the Pygame visualization window (headless) |
 | `--speed fast` | Reduced animation delays (~2× faster turns) |
 | `--speed slow` | Extended delays, safer on older/slower devices |
+| `--virtual-display` | Run on an Android virtual display — phone screen stays off (requires Android 10+ and scrcpy 2.1+) |
 
 **Interactive agent menu (default when `--agent` is omitted):**
 

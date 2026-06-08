@@ -16,7 +16,6 @@ Structure du projet :
 """
 import argparse
 import os
-import re
 import sys
 import time
 import cv2
@@ -37,7 +36,7 @@ from autopilot.config import (
     GRID_X, GRID_Y, GRID_W, GRID_H,
     ANDROID_COMBO_WINDOW,
     GRID_VALIDATION_MAX_MISMATCH,
-    VIRTUAL_DISPLAY_W, VIRTUAL_DISPLAY_H, VIRTUAL_DISPLAY_DPI,
+    VIRTUAL_DISPLAY_W, VIRTUAL_DISPLAY_H,
     BLOCK_BLAST_PACKAGE,
 )
 from autopilot.vision import (
@@ -113,42 +112,12 @@ def _apply_speed(speed: str) -> None:
 
 
 # ── Affichage virtuel ────────────────────────────────────────────────
-def _setup_virtual_display(device) -> int:
+def _make_virtual_client(device, **kwargs):
     """
-    Crée un affichage virtuel Android et démarre Block Blast dessus.
-    Retourne le display_id. Nécessite Android 10+ et scrcpy-server 2.x.
-    """
-    out = device.shell(
-        f"cmd display create-virtual-display "
-        f"-w {VIRTUAL_DISPLAY_W} -h {VIRTUAL_DISPLAY_H} -d {VIRTUAL_DISPLAY_DPI}"
-    ).strip()
-    match = re.search(r"(\d+)", out)
-    if not match:
-        raise RuntimeError(
-            f"Echec création affichage virtuel.\n"
-            f"Réponse ADB : {out!r}\n"
-            f"Prérequis : Android 10+, scrcpy-server 2.x, USB Debugging activé."
-        )
-    display_id = int(match.group(1))
-    logging.info(f"[*] Affichage virtuel ID={display_id} "
-                 f"({VIRTUAL_DISPLAY_W}x{VIRTUAL_DISPLAY_H} @{VIRTUAL_DISPLAY_DPI}dpi)")
-    time.sleep(0.5)
-    device.shell(
-        f"am start --display {display_id} "
-        f"-a android.intent.action.MAIN "
-        f"-c android.intent.category.LAUNCHER "
-        f"-p {BLOCK_BLAST_PACKAGE}"
-    )
-    logging.info(f"[*] {BLOCK_BLAST_PACKAGE} lancé sur l'affichage {display_id}")
-    time.sleep(2.5)
-    return display_id
-
-
-def _make_virtual_client(device, display_id: int, **kwargs):
-    """
-    Crée un scrcpy.Client patché pour capturer un affichage virtuel spécifique.
-    Injecte display_id dans les paramètres du serveur (scrcpy-server 2.4).
-    Note : lié à l'implémentation interne de py-scrcpy-client — vérifier si la lib est mise à jour.
+    Crée un scrcpy.Client qui ouvre un affichage virtuel Android et y démarre Block Blast.
+    Utilise le paramètre new_display du serveur scrcpy 2.1+ — aucune commande ADB shell
+    séparée. Même approche que : scrcpy --new-display=WxH --start-app=PKG ...
+    Note : patch interne _Client__deploy_server, valable pour scrcpy-server 2.4.
     """
     import scrcpy as _scrcpy
     client = _scrcpy.Client(device=device, **kwargs)
@@ -166,9 +135,12 @@ def _make_virtual_client(device, display_id: int, **kwargs):
             f"max_fps={client.max_fps}",
             f"video_bit_rate={client.bitrate}",
             "tunnel_forward=true", "send_frame_meta=false", "control=true",
-            "audio=false", "show_touches=false", "stay_awake=false",
+            "audio=false", "show_touches=false", "stay_awake=true",
             "power_off_on_close=false", "clipboard_autosync=false",
-            f"display_id={display_id}",
+            f"new_display={VIRTUAL_DISPLAY_W}x{VIRTUAL_DISPLAY_H}",
+            f"start_app={BLOCK_BLAST_PACKAGE}",
+            "vd_destroy_content=false",
+            "vd_system_decorations=false",
         ]
         client._Client__server_stream = client.device.shell(cmds, stream=True)
         client._Client__server_stream.read(10)
@@ -355,10 +327,8 @@ def main():
             logging.error("    → Verifiez le cable USB et que le debogage USB est active.")
         return
 
-    virtual_display_id = None
     if args.virtual_display:
-        virtual_display_id = _setup_virtual_display(devices[0])
-        client = _make_virtual_client(devices[0], virtual_display_id, max_fps=30)
+        client = _make_virtual_client(devices[0], max_fps=30)
     else:
         client = scrcpy.Client(device=devices[0], max_fps=30)
     client.start(threaded=True)
@@ -369,8 +339,8 @@ def main():
         logging.error("[!] Pas de flux video."); client.stop(); return
 
     logging.info(f"[+] {client.device_name} {client.resolution} | Agent: {agent_name}")
-    if virtual_display_id is not None:
-        logging.info(f"    Affichage virtuel ID={virtual_display_id} — écran téléphone libre.")
+    if args.virtual_display:
+        logging.info(f"    Affichage virtuel {VIRTUAL_DISPLAY_W}x{VIRTUAL_DISPLAY_H} — écran téléphone libre.")
     logging.info("  R = Re-scan | ESPACE/P = Pause\n")
     notify_session_start(agent_name)
 
@@ -617,12 +587,6 @@ def main():
         if not game_over_notified and turn > 0:
             notify_game_over(turn, max_combo, total_clearings, elapsed_total, _encode_jpg(screenshot))
         if 'client' in locals() and client: client.stop()
-        if virtual_display_id is not None and 'devices' in locals() and devices:
-            try:
-                devices[0].shell(f"cmd display destroy-virtual-display {virtual_display_id}")
-                logging.info(f"[*] Affichage virtuel {virtual_display_id} détruit.")
-            except Exception as exc:
-                logging.warning(f"[!] Échec destruction affichage virtuel : {exc}")
         env.close()
 
 

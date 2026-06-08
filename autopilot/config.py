@@ -111,6 +111,5 @@ GRID_VALIDATION_MAX_MISMATCH = 8  # cellules sur 64
 # Nécessite Android 10+ et scrcpy-server 2.x.
 # =====================================================================
 VIRTUAL_DISPLAY_W   = 1080            # Largeur de l'affichage virtuel
-VIRTUAL_DISPLAY_H   = 2408            # Hauteur (doit correspondre au calibrage)
-VIRTUAL_DISPLAY_DPI = 420
+VIRTUAL_DISPLAY_H   = 2412            # Hauteur (idem que le calibrage 1084x2412)
 BLOCK_BLAST_PACKAGE = "com.block.juggle"
