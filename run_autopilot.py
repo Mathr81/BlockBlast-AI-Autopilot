@@ -4,6 +4,7 @@ run_autopilot.py — Orchestre la boucle principale de l'autopilote Block Blast.
 Usage :
     python run_autopilot.py [--agent 1-5] [--no-pygame] [--speed fast|normal|slow]
 
+
 Structure du projet :
     run_autopilot.py        ← CE FICHIER (boucle principale, rarement modifié)
     autopilot/
@@ -36,8 +37,6 @@ from autopilot.config import (
     GRID_X, GRID_Y, GRID_W, GRID_H,
     ANDROID_COMBO_WINDOW,
     GRID_VALIDATION_MAX_MISMATCH,
-    VIRTUAL_DISPLAY_W, VIRTUAL_DISPLAY_H,
-    BLOCK_BLAST_PACKAGE,
 )
 from autopilot.vision import (
     capture_and_extract, shapes_are_valid,
@@ -93,8 +92,6 @@ def parse_args():
                    help="Desactiver la fenetre Pygame")
     p.add_argument("--speed", choices=["fast", "normal", "slow"], default=None,
                    help="Preset timing : fast=animations reduites, slow=securise")
-    p.add_argument("--virtual-display", dest="virtual_display", action="store_true",
-                   help="Creer un affichage virtuel Android (ecran eteint, Android 10+)")
     return p.parse_args()
 
 
@@ -109,44 +106,6 @@ def _apply_speed(speed: str) -> None:
         DELAY_AFTER_SWIPE         = d["DELAY_AFTER_SWIPE"]
         SHORT_INTER_MOVE_DELAY    = d["SHORT_INTER_MOVE_DELAY"]
         logging.info(f"[*] Preset vitesse '{speed}' applique.")
-
-
-# ── Affichage virtuel ────────────────────────────────────────────────
-def _make_virtual_client(device, **kwargs):
-    """
-    Crée un scrcpy.Client qui ouvre un affichage virtuel Android et y démarre Block Blast.
-    Utilise le paramètre new_display du serveur scrcpy 2.1+ — aucune commande ADB shell
-    séparée. Même approche que : scrcpy --new-display=WxH --start-app=PKG ...
-    Note : patch interne _Client__deploy_server, valable pour scrcpy-server 2.4.
-    """
-    import scrcpy as _scrcpy
-    client = _scrcpy.Client(device=device, **kwargs)
-
-    _jar = "scrcpy-server.jar"
-    _jar_path = os.path.join(os.path.abspath(os.path.dirname(_scrcpy.__file__)), _jar)
-
-    def _deploy():
-        client.device.sync.push(_jar_path, f"/data/local/tmp/{_jar}")
-        cmds = [
-            f"CLASSPATH=/data/local/tmp/{_jar}",
-            "app_process", "/", "com.genymobile.scrcpy.Server", "2.4",
-            "log_level=info",
-            f"max_size={client.max_width}",
-            f"max_fps={client.max_fps}",
-            f"video_bit_rate={client.bitrate}",
-            "tunnel_forward=true", "send_frame_meta=false", "control=true",
-            "audio=false", "show_touches=false", "stay_awake=true",
-            "power_off_on_close=false", "clipboard_autosync=false",
-            f"new_display={VIRTUAL_DISPLAY_W}x{VIRTUAL_DISPLAY_H}",
-            f"start_app={BLOCK_BLAST_PACKAGE}",
-            "vd_destroy_content=false",
-            "vd_system_decorations=false",
-        ]
-        client._Client__server_stream = client.device.shell(cmds, stream=True)
-        client._Client__server_stream.read(10)
-
-    client._Client__deploy_server = _deploy
-    return client
 
 
 # ── Logger ───────────────────────────────────────────────────────────
@@ -327,10 +286,7 @@ def main():
             logging.error("    → Verifiez le cable USB et que le debogage USB est active.")
         return
 
-    if args.virtual_display:
-        client = _make_virtual_client(devices[0], max_fps=30)
-    else:
-        client = scrcpy.Client(device=devices[0], max_fps=30)
+    client = scrcpy.Client(device=devices[0], max_fps=30)
     client.start(threaded=True)
     retries = 30
     while client.last_frame is None and retries > 0:
@@ -339,8 +295,6 @@ def main():
         logging.error("[!] Pas de flux video."); client.stop(); return
 
     logging.info(f"[+] {client.device_name} {client.resolution} | Agent: {agent_name}")
-    if args.virtual_display:
-        logging.info(f"    Affichage virtuel {VIRTUAL_DISPLAY_W}x{VIRTUAL_DISPLAY_H} — écran téléphone libre.")
     logging.info("  R = Re-scan | ESPACE/P = Pause\n")
     notify_session_start(agent_name)
 
