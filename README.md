@@ -160,7 +160,7 @@ Notification events:
 > **Recommended:** Grand Maître. How it works:
 > 1. The grid is a 64-bit integer: testing, placing and clearing a piece are a few bit operations, so it can afford to enumerate every order and every placement of the 3 pieces (identical states are merged, a wide beam keeps the best between two pieces).
 > 2. The best end-of-turn grids get a fine evaluation: probability that a random piece no longer fits, room left for the big pieces (3x3, 1x5, 2x3…), cells only tiny pieces can fill, empty/filled transitions, lines ready to clear.
-> 3. Combo-aware: the game pays each clear in proportion to the combo counter, so a streak of N clears is worth ~N². Breaking a streak costs in proportion to its size. It plans with a combo window of 3 (`AGENT_COMBO_WINDOW` in `config.py`) as a safety margin: if the game really breaks at 4 this costs ~9 % of points, if it breaks at 3 planning with 4 would lose ~80 %.
+> 3. Combo-aware: the game pays each clear in proportion to the combo counter, so a streak of N clears is worth ~N². Breaking a streak costs in proportion to its size. It plans with the combo window observed on the phone (4 placements without a clear break the streak, `AGENT_COMBO_WINDOW` in `config.py`). If you ever see a streak break after only 3, set it to 3: planning with 4 in a game that breaks at 3 loses ~80 % of points, while planning with 3 in a game that breaks at 4 costs ~25 %.
 > 4. As soon as the grid holds 12+ blocks, the best candidates are compared by **expectimax**: random next trios are drawn and played out; a trio that cannot be placed counts as death.
 >
 > Thinking time ≈ 0.7 s per turn on average (capped at 3 s for the expectimax).
@@ -196,8 +196,8 @@ Measured results (harsh random pieces, same games for each line):
 | **Grand Maître, expectimax from 12 blocks (default)** | 96 | **157** | **2.55 M** | **1.40 M** | **207** | 0.68 s |
 | Grand Maître, expectimax from 12 blocks, 20 trios | 96 | 160 | 2.67 M | 1.81 M | 210 | 2.0 s |
 
-The 96-game lines were measured with the agent planning on a combo window of 4; the default is
-now 3 (safety margin, ≈ −9 % average points in a game that breaks at 4, same median).
+Same 96 games, agent planning with a combo window of 3 instead of 4 (game breaks at 4): 142 turns,
+1.92 M average / 1.09 M median points — hence the default of 4.
 
 ## Project Structure
 
