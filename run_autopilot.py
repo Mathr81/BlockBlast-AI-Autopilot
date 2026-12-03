@@ -2,7 +2,7 @@
 run_autopilot.py — Orchestre la boucle principale de l'autopilote Block Blast.
 
 Usage :
-    python run_autopilot.py [--agent 1-5] [--no-pygame] [--speed fast|normal|slow]
+    python run_autopilot.py [--agent 1-6] [--no-pygame] [--speed fast|normal|slow]
 
 
 Structure du projet :
@@ -85,9 +85,9 @@ _SPEED_PRESETS = {
 # ── CLI ──────────────────────────────────────────────────────────────
 def parse_args():
     p = argparse.ArgumentParser(description="Block Blast Autopilot")
-    p.add_argument("--agent", type=int, choices=range(1, 6), metavar="1-5",
+    p.add_argument("--agent", type=int, choices=range(1, 7), metavar="1-6",
                    help="Agent (1=Heuristique, 2=Monte Carlo, 3=AlphaZero, "
-                        "4=Elite DFS, 5=Tacticien [recommande])")
+                        "4=Elite DFS, 5=Tacticien, 6=Grand Maitre [recommande])")
     p.add_argument("--no-pygame", dest="no_pygame", action="store_true",
                    help="Desactiver la fenetre Pygame")
     p.add_argument("--speed", choices=["fast", "normal", "slow"], default=None,
@@ -166,7 +166,8 @@ def select_agent(agent_id: int | None = None):
     print("2. Agent Monte Carlo")
     print("3. Agent Hybride AlphaZero")
     print("4. Agent Elite DFS")
-    print("5. Agent Tacticien v8  [RECOMMANDE]")
+    print("5. Agent Tacticien v8")
+    print("6. Agent Grand Maitre  [RECOMMANDE]")
     print("=" * 60)
     ppo = os.path.join(SCRIPT_DIR, "agents", "models", "final_masked_ppo_model.zip")
 
@@ -186,6 +187,9 @@ def select_agent(agent_id: int | None = None):
         if c == 5:
             from agents.master_tactician_agent import MasterTacticianAgent
             return MasterTacticianAgent(sample_size=16), "Tacticien Personnalise"
+        if c == 6:
+            from agents.grandmaster_agent import GrandmasterAgent
+            return GrandmasterAgent(), "Grand Maitre"
         return None
 
     if agent_id is not None:
@@ -195,7 +199,7 @@ def select_agent(agent_id: int | None = None):
             return result
 
     while True:
-        c = input("\nVotre choix (1-5) : ").strip()
+        c = input("\nVotre choix (1-6) : ").strip()
         try:
             result = _load(int(c))
             if result:
@@ -236,7 +240,7 @@ def log_defeat(grid, shapes, active_shapes):
 
 def log_revive_pause():
     logging.info("\n" + "="*80)
-    logging.info("[PAUSE] PUB REVIVE. Fermez-la puis ESPACE/P.")
+    logging.info("[PAUSE] PUB REVIVE. Fermez-la puis ESPACE/P (ou ENTREE avec --no-pygame).")
     logging.info("="*80 + "\n")
 
 def smart_sleep(client, delay, agent_name, use_pygame=True):
@@ -328,13 +332,17 @@ def main():
 
             if use_pygame:
                 update_title(agent_name, is_paused, current_combo, mslc)
+            if is_paused and not use_pygame:
+                # Sans fenêtre Pygame, pas de touche ESPACE/P : on reprend via le terminal
+                input("[PAUSE] Appuyez sur ENTREE pour reprendre...")
+                is_paused = False; logging.info("[REPRISE]")
             if is_paused: time.sleep(0.1); continue
 
             should_scan = (persisted_grid is None or manual_rescan or
                            (GRID_RESCAN_FREQUENCY > 0 and turn > 0
                             and turn % GRID_RESCAN_FREQUENCY == 0))
 
-            if should_scan and turn > 1:
+            if should_scan and turn > 0:
                 delay = (ANIMATION_DELAY_ALL_CLEAR if last_had_all_clear
                          else ANIMATION_DELAY_CLEARED if last_had_clears
                          else ANIMATION_DELAY_NORMAL)

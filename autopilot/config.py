@@ -94,6 +94,11 @@ BEAM_WIDTH_CRISIS   = 22
 # =====================================================================
 ANDROID_COMBO_WINDOW = 4
 
+# Fenêtre que l'agent Grand Maître ANTICIPE (marge de sécurité). Mesuré en simulation :
+# si le jeu casse à 4, planifier avec 3 coûte ~9 % de points (médiane inchangée) ;
+# si le jeu casse à 3, planifier avec 4 fait perdre ~80 % des points.
+AGENT_COMBO_WINDOW = 3
+
 # =====================================================================
 # VALIDATION DE GRILLE
 #
