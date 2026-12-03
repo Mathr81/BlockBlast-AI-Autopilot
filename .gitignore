@@ -16,6 +16,8 @@ blockblast_game/high_score.txt
 
 # Calibration screenshots (generated at runtime)
 calibration/*.png
+/screenshot.png
+/calibration_result.png
 
 # OS
 .DS_Store

@@ -138,6 +138,30 @@ _DFI_TOTAL_WEIGHT = sum(_DFI_SHAPE_WEIGHTS)
 ANDROID_COMBO_WINDOW = 4
 
 
+# Masques 64 bits : bit (r*8+c) = case occupée. Une forme tient si (masque & grille) == 0.
+def _grid_mask(grid):
+    m = 0
+    for r in range(8):
+        for c in range(8):
+            if grid[r][c]:
+                m |= 1 << (r * 8 + c)
+    return m
+
+
+_MASK_CACHE = {}
+
+def _placement_masks(shape):
+    key = tuple(map(tuple, shape))
+    ms = _MASK_CACHE.get(key)
+    if ms is None:
+        h, w = len(shape), len(shape[0])
+        ms = [sum(1 << ((r + i) * 8 + c + j)
+                  for i in range(h) for j in range(w) if shape[i][j])
+              for r in range(9 - h) for c in range(9 - w)]
+        _MASK_CACHE[key] = ms
+    return ms
+
+
 class MasterTacticianAgent:
     """
     Agent Block Blast v8.0 — Modèle combo Android exact + optimisations vitesse.
@@ -266,14 +290,15 @@ class MasterTacticianAgent:
             abs(heights[i]-heights[i+1]) for i in range(7))
 
         # ── 9. PIÈCES TUEUSES ────────────────────────────────────────────
+        gm = _grid_mask(grid)
         killer_penalty = 0.0
-        if not self._can_fit_shape(grid, [[1,1,1],[1,1,1],[1,1,1]]):
+        if not self._can_fit_shape(gm, [[1,1,1],[1,1,1],[1,1,1]]):
             killer_penalty += CONFIG["PENALTY_KILLER_3X3"]
-        if (not self._can_fit_shape(grid, [[1,1,1,1,1]]) and
-                not self._can_fit_shape(grid, [[1],[1],[1],[1],[1]])):
+        if (not self._can_fit_shape(gm, [[1,1,1,1,1]]) and
+                not self._can_fit_shape(gm, [[1],[1],[1],[1],[1]])):
             killer_penalty += CONFIG["PENALTY_KILLER_1X5"]
-        if (not self._can_fit_shape(grid, [[1,1,1],[1,1,1]]) and
-                not self._can_fit_shape(grid, [[1,1],[1,1],[1,1]])):
+        if (not self._can_fit_shape(gm, [[1,1,1],[1,1,1]]) and
+                not self._can_fit_shape(gm, [[1,1],[1,1],[1,1]])):
             killer_penalty += CONFIG["PENALTY_KILLER_2X3"]
 
         # ── 10. NETTOYAGE SUPER-LINÉAIRE ─────────────────────────────────
@@ -353,7 +378,7 @@ class MasterTacticianAgent:
             combo_delta += CONFIG["COMBO_START_BONUS"]
 
         # ── 12. DFI PONDÉRÉ ──────────────────────────────────────────────
-        dfi_raw    = self._evaluate_future_resilience_weighted(grid)
+        dfi_raw    = self._evaluate_future_resilience_weighted(gm)
         dfi_weight = (CONFIG["DFI_WEIGHT_CRISIS"] if game_phase == "crisis"
                       else CONFIG["DFI_WEIGHT_NORMAL"])
         dfi_bonus  = dfi_raw * dfi_weight
@@ -456,17 +481,14 @@ class MasterTacticianAgent:
         return False
 
     def _can_fit_shape(self, grid, shape):
-        h, w = len(shape), len(shape[0])
-        for r in range(8-h+1):
-            for c in range(8-w+1):
-                if all(not(shape[i][j] and grid[r+i][c+j])
-                       for i in range(h) for j in range(w)):
-                    return True
-        return False
+        """grid : liste 8x8 ou masque int 64 bits (cf. _grid_mask)."""
+        gm = grid if isinstance(grid, int) else _grid_mask(grid)
+        return any(not (m & gm) for m in _placement_masks(shape))
 
     def _evaluate_future_resilience_weighted(self, grid):
+        gm = grid if isinstance(grid, int) else _grid_mask(grid)
         score = sum(w for shape, w in zip(self.UNIQUE_CANONICAL_SHAPES, _DFI_SHAPE_WEIGHTS)
-                    if self._can_fit_shape(grid, shape))
+                    if self._can_fit_shape(gm, shape))
         return score / _DFI_TOTAL_WEIGHT
 
     def evaluate_grid_health(self, grid):

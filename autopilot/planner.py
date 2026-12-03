@@ -55,13 +55,14 @@ def evaluate_grid_with_agent(grid_list, clears_history, agent, agent_name,
     tz = getattr(agent, "THRESHOLD_ZEN", 10)
     phase = "crisis" if bc > tc else "zen" if bc < tz else "tactical"
 
-    if agent_name == "Tacticien Personnalisé" and hasattr(agent, "evaluate_grid_ultimate_v4"):
+    # Noms = ceux renvoyés par select_agent() dans run_autopilot.py (sans accents)
+    if agent_name == "Tacticien Personnalise" and hasattr(agent, "evaluate_grid_ultimate_v4"):
         return agent.evaluate_grid_ultimate_v4(
             grid_list, current_combo, clears_history, phase,
             mslc_entrant=mslc_entrant, n_pieces_in_turn=n_pieces)
 
     lc = sum(clears_history)
-    if   agent_name == "Élite DFS":
+    if   agent_name == "Elite DFS":
         return agent.evaluate_grid(grid_list, lc)
     elif agent_name == "Heuristique":
         return agent.evaluate_grid(grid_list) + lc * 25.0
@@ -121,6 +122,10 @@ def plan_entire_turn_sequence(grid, shapes, agent, agent_name,
         - beam élargi à tactical+8 si mslc_entrant >= 2 et combo actif
         - quick_rate de l'agent (~10µs) utilisé si disponible, sinon fallback
     """
+    # Agents qui planifient eux-mêmes le tour complet (ex. Grand Maître)
+    if hasattr(agent, "plan_turn"):
+        return agent.plan_turn(grid, shapes, current_combo, mslc_entrant)
+
     # Extraire les formes actives
     active = []
     for idx, s5 in enumerate(shapes):
@@ -153,20 +158,28 @@ def plan_entire_turn_sequence(grid, shapes, agent, agent_name,
     best_score = -float('inf')
     max_depth  = 0
     perms      = list(itertools.permutations(active))
+    # Plusieurs ordres de pose mènent à la même grille finale : on ne l'évalue qu'une fois
+    eval_cache = {}
+
+    def consider(depth, score, seq):
+        """Garde la séquence qui pose le plus de pièces, puis le meilleur score."""
+        nonlocal best_seq, best_score, max_depth
+        if (depth, score) > (max_depth, best_score):
+            best_score = score
+            best_seq   = list(seq)
+            max_depth  = depth
 
     def backtrack(g, perm, depth, seq, ch, mslc_sim):
-        nonlocal best_seq, best_score, max_depth
-
         if depth == len(perm):
-            score = evaluate_grid_with_agent(
-                g, ch, agent, agent_name,
-                current_combo=current_combo,
-                mslc_entrant=mslc_entrant,
-                n_pieces=n_pieces)
-            if score > best_score:
-                best_score = score
-                best_seq   = list(seq)
-                max_depth  = depth
+            key = (tuple(map(tuple, g)), tuple(ch))
+            score = eval_cache.get(key)
+            if score is None:
+                score = eval_cache[key] = evaluate_grid_with_agent(
+                    g, ch, agent, agent_name,
+                    current_combo=current_combo,
+                    mslc_entrant=mslc_entrant,
+                    n_pieces=n_pieces)
+            consider(depth, score, seq)
             return
 
         idx, form = perm[depth]
@@ -188,11 +201,7 @@ def plan_entire_turn_sequence(grid, shapes, agent, agent_name,
                     cands.append((q, r, c, ng, cleared, new_mslc))
 
         if not cands:
-            penalty = -100_000.0 - 12_000.0 * (len(perm) - depth)
-            if depth > max_depth or (depth == max_depth and penalty > best_score):
-                best_score = penalty
-                best_seq   = list(seq)
-                max_depth  = depth
+            consider(depth, -100_000.0 - 12_000.0 * (len(perm) - depth), seq)
             return
 
         cands.sort(key=lambda x: x[0], reverse=True)

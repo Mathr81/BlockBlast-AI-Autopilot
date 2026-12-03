@@ -15,4 +15,7 @@ torch>=2.0
 
 # Android device control
 adbutils>=2.0
-scrcpy>=1.0             # py-scrcpy-client — install with: pip install scrcpy
+av>=12.0                # décodage H.264 du flux scrcpy
+# scrcpy-client (module `scrcpy`) n'est PAS listé ici : il épingle av<10 (aucune wheel
+# disponible) et adbutils<2. Installez-le à part, sans ses dépendances :
+#   pip install --no-deps scrcpy-client

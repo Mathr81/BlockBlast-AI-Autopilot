@@ -6,21 +6,12 @@ import cv2
 import numpy as np
 import re
 
-# =====================================================================
-# CONFIGURATION DE BASE DE L'ÉCRAN (Issue de run_autopilot.py)
-# =====================================================================
-GRID_X = 63
-GRID_Y = 584
-GRID_W = 956
-GRID_H = 956
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from autopilot.config import (GRID_X, GRID_Y, GRID_W, GRID_H, SLOT_W, SLOT_H, SLOT_Y,
+                              SLOT_X_POSITIONS, DRAG_GAIN_X, DRAG_GAIN_Y, BASE_VERTICAL_OFFSET)
+from autopilot.vision import extract_shape_from_slot
 
-SLOT_W = 264
-SLOT_H = 264
-SLOT_Y = 1690
-SLOT_X_POSITIONS = [95, 410, 725]
-
-MINI_BLOCK_SIZE = 50  
-COLOR_DIFF_THRESHOLD = 40  
+SCREEN_W, SCREEN_H = 1084, 2412  # repère des coordonnées de config.py
 
 def get_android_logical_size():
     """Interroge le gestionnaire de fenêtres d'Android pour récupérer la résolution tactile."""
@@ -47,60 +38,6 @@ def capture_screen_to_ram():
     except Exception as e:
         print(f"[-] Erreur lors de la capture d'écran ADB : {e}")
         return None
-
-def extract_shape_from_slot(slot_img, mini_block_size=MINI_BLOCK_SIZE, threshold=COLOR_DIFF_THRESHOLD):
-    """Analyse dynamique par distance de couleur pour identifier les blocs."""
-    margin = 15
-    h_slot, w_slot, _ = slot_img.shape
-    if h_slot <= margin * 2 or w_slot <= margin * 2:
-        return np.zeros((5, 5), dtype=np.int8), None
-        
-    inner_slot = slot_img[margin : h_slot - margin, margin : w_slot - margin]
-    
-    bg_patch = inner_slot[3:8, 3:8]
-    bg_color = np.mean(bg_patch, axis=(0, 1))
-    
-    diff = np.abs(inner_slot.astype(np.float32) - bg_color)
-    dist = np.sqrt(np.sum(diff ** 2, axis=2))
-    
-    thresh = np.zeros(dist.shape, dtype=np.uint8)
-    thresh[dist > threshold] = 255
-    
-    pts = cv2.findNonZero(thresh)
-    if pts is None:
-        return np.zeros((5, 5), dtype=np.int8), None
-        
-    x, y, w, h = cv2.boundingRect(pts)
-    if w < 6 or h < 6:
-        return np.zeros((5, 5), dtype=np.int8), None
-        
-    visual_center = (margin + x + (w / 2), margin + y + (h / 2))
-        
-    cols = int(round(w / mini_block_size))
-    rows = int(round(h / mini_block_size))
-    
-    cols = max(1, min(5, cols))
-    rows = max(1, min(5, rows))
-    
-    shape_matrix = np.zeros((rows, cols), dtype=np.int8)
-    cell_w = w / cols
-    cell_h = h / rows
-    
-    for r in range(rows):
-        for c in range(cols):
-            cx1 = int(x + c * cell_w)
-            cy1 = int(y + r * cell_h)
-            cx2 = int(x + (c + 1) * cell_w)
-            cy2 = int(y + (r + 1) * cell_h)
-            
-            cell_patch = thresh[cy1:cy2, cx1:cx2]
-            if cell_patch.size > 0 and np.mean(cell_patch) > 120:
-                shape_matrix[r, c] = 1
-                
-    final_5x5 = np.zeros((5, 5), dtype=np.int8)
-    final_5x5[:rows, :cols] = shape_matrix
-    
-    return final_5x5, visual_center
 
 def get_compensated_coords(row, col, shape_rows, shape_cols, start_x, start_y, gain_x, gain_y, offset_y):
     """Calcule les coordonnées physiques du doigt compensées par le gain et l'offset."""
@@ -152,9 +89,10 @@ def main():
         print("[!] Erreur : Impossible de prendre une capture d'écran.")
         return
 
-    h_img, w_img, _ = screenshot.shape
-    scale_x = logical_w / w_img
-    scale_y = logical_h / h_img
+    # Même repère que le bot : config.py est exprimé en 1084x2412
+    screenshot = cv2.resize(screenshot, (SCREEN_W, SCREEN_H))
+    scale_x = logical_w / SCREEN_W
+    scale_y = logical_h / SCREEN_H
 
     # Recherche de la première pièce active
     active_idx = -1
@@ -190,9 +128,9 @@ def main():
     start_y = SLOT_Y + int(visual_center[1])
 
     # Valeurs initiales à tester
-    gain_x = 1.4
-    gain_y = 1.4
-    offset_y = 270
+    gain_x = DRAG_GAIN_X
+    gain_y = DRAG_GAIN_Y
+    offset_y = BASE_VERTICAL_OFFSET
 
     while True:
         print("\n" + "-"*50)
