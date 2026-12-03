@@ -2,7 +2,8 @@
 tune.py — Règle les poids de l'agent Grand Maître par simulation (méthode d'entropie croisée).
 
 Chaque génération : on tire POP jeux de poids autour de la moyenne courante, chacun joue
-les mêmes parties (mêmes pièces), on garde les meilleurs (durée de survie moyenne) et on
+les mêmes parties (mêmes pièces), on garde les meilleurs (survie ou score, en moyenne
+géométrique) et on
 recentre la distribution sur eux. Les graines changent à chaque génération (pas de
 sur-apprentissage d'un jeu de parties).
 
@@ -47,13 +48,15 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--objective", choices=["survival", "score"], default="score",
                     help="survival = tours survécus ; score = points marqués en --max-turns tours")
+    ap.add_argument("--procs", type=int, default=None,
+                    help="processus en parallèle (défaut : nb de cœurs ; baisser si peu de RAM)")
     args = ap.parse_args()
     keys = TUNED + COMBO if args.objective == "score" else TUNED
 
     rng = random.Random(args.seed)
     mu = {k: WEIGHTS[k] for k in keys}
     sigma = {k: max(0.5 * abs(v), 0.5) for k, v in mu.items()}
-    with Pool(os.cpu_count()) as pool:
+    with Pool(args.procs or os.cpu_count()) as pool:
         for gen in range(args.gens):
             t0 = time.time()
             seeds = [100_000 * (gen + 1) + i for i in range(args.games)]

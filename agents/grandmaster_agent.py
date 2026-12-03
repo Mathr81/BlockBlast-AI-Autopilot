@@ -43,7 +43,7 @@ WEIGHTS = {
     "near6":         1.57,    # ligne/colonne à 6/8
     # Expectimax
     "death":       400.0,    # pénalité si un triplet tiré ne peut pas être joué
-    "la_min_filled": 22,     # expectimax seulement si la grille a au moins ce nb de cases pleines
+    "la_min_filled": 12,     # expectimax seulement si la grille a au moins ce nb de cases pleines
     "la_top":         8,     # nb de fins de tour départagées par expectimax
     "la_samples":    10,     # nb de triplets aléatoires tirés par candidat
     "la_budget_s":  3.0,     # temps max de l'expectimax par tour (secondes)

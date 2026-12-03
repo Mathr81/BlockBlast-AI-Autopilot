@@ -6,7 +6,7 @@ An AI autopilot that plays **Block Blast** autonomously on your Android phone vi
 
 - **Real-time screen capture** via scrcpy (30 fps)
 - **OpenCV grid & piece detection** — robust to animations, color themes, and combos
-- **5 AI agents** with different strategies (heuristic, Monte Carlo, AlphaZero hybrid, elite DFS, master tactician)
+- **6 AI agents**, including **Grand Maître** (bitboard search + expectimax, tuned by simulation for long combo streaks)
 - **Combo & MSLC tracking** — mirrors Block Blast's internal combo system
 - **Grid validation** — detects vision drift between turns and re-captures automatically
 - **Auto-revive handling** — detects and clicks through the revive screen automatically
@@ -83,13 +83,13 @@ python run_autopilot.py
 ### CLI arguments
 
 ```
-python run_autopilot.py [--agent 1-5] [--no-pygame] [--speed fast|normal|slow]
+python run_autopilot.py [--agent 1-6] [--no-pygame] [--speed fast|normal|slow]
 ```
 
 | Argument | Description |
 |----------|-------------|
-| `--agent 1-5` | Skip the interactive menu and load an agent directly |
-| `--no-pygame` | Run without the Pygame visualization window (headless) |
+| `--agent 1-6` | Skip the interactive menu and load an agent directly |
+| `--no-pygame` | Run without the Pygame visualization window (headless); resume a pause with ENTER |
 | `--speed fast` | Reduced animation delays (~2× faster turns) |
 | `--speed slow` | Extended delays, safer on older/slower devices |
 
@@ -103,7 +103,8 @@ python run_autopilot.py [--agent 1-5] [--no-pygame] [--speed fast|normal|slow]
 2. Agent Monte Carlo
 3. Agent Hybride AlphaZero
 4. Agent Elite DFS
-5. Agent Tacticien v8  [RECOMMANDE]
+5. Agent Tacticien v8
+6. Agent Grand Maitre  [RECOMMANDE]
 ============================================================
 ```
 
@@ -153,9 +154,50 @@ Notification events:
 | **Monte Carlo** | `agents/monte_carlo_agent.py` | Expectimax with sampled future piece distributions |
 | **Hybride AlphaZero** | `agents/hybrid_alphazero_agent.py` | DFS + trained MaskablePPO value critic |
 | **Elite DFS** | `agents/elite_search_agent.py` | DFS scored by connectivity and killer-shape avoidance |
-| **Tacticien v8** ⭐ | `agents/master_tactician_agent.py` | Full heuristic suite: density, hole penalty, topology, combo/MSLC-aware |
+| **Tacticien v8** | `agents/master_tactician_agent.py` | Full heuristic suite: density, hole penalty, topology, combo/MSLC-aware |
+| **Grand Maître** ⭐ | `agents/grandmaster_agent.py` | Bitboard search over every piece order and placement + expectimax over the next pieces, weights tuned by simulation |
 
-> **Recommended:** Agent Tacticien v8 — combines the strongest heuristics with combo and MSLC awareness to maximize long streaks.
+> **Recommended:** Grand Maître. How it works:
+> 1. The grid is a 64-bit integer: testing, placing and clearing a piece are a few bit operations, so it can afford to enumerate every order and every placement of the 3 pieces (identical states are merged, a wide beam keeps the best between two pieces).
+> 2. The best end-of-turn grids get a fine evaluation: probability that a random piece no longer fits, room left for the big pieces (3x3, 1x5, 2x3…), cells only tiny pieces can fill, empty/filled transitions, lines ready to clear.
+> 3. Combo-aware: the game pays each clear in proportion to the combo counter, so a streak of N clears is worth ~N². Breaking a streak costs in proportion to its size. It plans with a combo window of 3 (`AGENT_COMBO_WINDOW` in `config.py`) as a safety margin: if the game really breaks at 4 this costs ~9 % of points, if it breaks at 3 planning with 4 would lose ~80 %.
+> 4. As soon as the grid holds 12+ blocks, the best candidates are compared by **expectimax**: random next trios are drawn and played out; a trio that cannot be placed counts as death.
+>
+> Thinking time ≈ 0.7 s per turn on average (capped at 3 s for the expectimax).
+
+## Offline benchmark & tuning
+
+`tools/benchmark.py` plays full games without a phone. Pieces are drawn uniformly at random
+from the real shape set recognized by the vision (17 families, 46 orientations) **with no
+help at all** (no guarantee they fit) — harsher than the real game, so an agent that survives
+here survives on the phone. Same seed = same pieces for every agent; every move is checked
+against the rules independently of the agent.
+
+```bash
+python tools/benchmark.py --agent grandmaster tacticien --games 96 --max-turns 300
+python tools/benchmark.py --agent grandmaster --weights '{"la_samples": 20}'   # try a setting
+python tools/tune.py --objective score --max-turns 300 --gens 12 --pop 16 --games 48
+```
+
+Use `--procs N` to run fewer games in parallel if the machine is short on RAM.
+
+Score model (`clear_points` in `tools/benchmark.py`): 10 points per cleared cell × combo
+counter. Checked against in-game observations (3 lines at combo 4: game +952, model 960;
+2 lines at combo 8: game +1078, model 1280). The exact formula is not published.
+
+Measured results (harsh random pieces, same games for each line):
+
+| Agent | Games | Avg survival (turns) | Avg points / 300 turns | Median points | Avg max combo | Time / turn |
+|-------|-------|----------------------|------------------------|---------------|---------------|-------------|
+| Tacticien v8 | 24 | 29 | – | – | 34 | 1.8 s |
+| Grand Maître, first version, no expectimax | 24 | 72 | – | – | 80 | 0.04 s |
+| Grand Maître, tuned weights, no expectimax | 96 | 87 | 0.90 M | 0.27 M | 112 | 0.03 s |
+| Grand Maître, expectimax from 22 blocks | 96 | 125 | 1.52 M | 0.73 M | 146 | 0.26 s |
+| **Grand Maître, expectimax from 12 blocks (default)** | 96 | **157** | **2.55 M** | **1.40 M** | **207** | 0.68 s |
+| Grand Maître, expectimax from 12 blocks, 20 trios | 96 | 160 | 2.67 M | 1.81 M | 210 | 2.0 s |
+
+The 96-game lines were measured with the agent planning on a combo window of 4; the default is
+now 3 (safety margin, ≈ −9 % average points in a game that breaks at 4, same median).
 
 ## Project Structure
 
@@ -170,7 +212,8 @@ BlockBlast-AI-Autopilot/
 │   ├── control.py                      # scrcpy touch control (drag, tap, revive)
 │   └── notifier.py                     # Optional Discord/Telegram notifications
 ├── agents/
-│   ├── master_tactician_agent.py       # Recommended agent
+│   ├── grandmaster_agent.py            # Recommended agent (Grand Maître)
+│   ├── master_tactician_agent.py
 │   ├── heuristic_agent.py
 │   ├── monte_carlo_agent.py
 │   ├── hybrid_alphazero_agent.py
@@ -182,10 +225,14 @@ BlockBlast-AI-Autopilot/
 │   ├── game_renderer.py
 │   ├── game_state.py
 │   └── Assets/
-└── calibration/
-    ├── get_coords.py                   # Interactive coordinate finder
-    ├── calibrate_opencv.py             # Test grid extraction
-    └── calibrate_drag.py              # Test drag gestures
+├── calibration/
+│   ├── get_coords.py                   # Interactive coordinate finder
+│   ├── calibrate_opencv.py             # Test grid extraction
+│   └── calibrate_drag.py               # Test drag gestures
+├── tools/
+│   ├── benchmark.py                    # Offline games: compare agents (no phone needed)
+│   └── tune.py                         # Tune Grand Maître weights by simulation
+└── tests/                              # Offline tests (python -m pytest tests)
 ```
 
 ## Troubleshooting

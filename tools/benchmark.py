@@ -129,9 +129,11 @@ if __name__ == "__main__":
                     help='poids Grand Maitre a surcharger, ex: \'{"miss": 200}\'')
     ap.add_argument("--true-window", type=int, default=ANDROID_COMBO_WINDOW,
                     help="règle du jeu simulé : poses sans effacer qui cassent le combo")
+    ap.add_argument("--procs", type=int, default=None,
+                    help="processus en parallèle (défaut : nb de cœurs ; baisser si peu de RAM)")
     args = ap.parse_args()
     for key in args.agent:
         t0 = time.time()
         summarize(key, run(key, args.games, args.max_turns, args.seed, args.weights,
-                           true_window=args.true_window))
+                           procs=args.procs, true_window=args.true_window))
         print(f"   ({time.time() - t0:.0f}s)")
