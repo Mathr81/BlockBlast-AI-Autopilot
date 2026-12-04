@@ -560,7 +560,7 @@ def main():
             if s_read is not None and (real_score is None or s_read >= real_score
                                        or s_read < real_score // 10):
                 real_score = s_read
-            if b_read is not None:
+            if b_read is not None and (real_best is None or b_read >= real_best):  # un record ne baisse jamais
                 real_best = b_read
                 if best_before is None:  # record déjà battu avant le début du suivi : pas de notif
                     best_before = b_read
