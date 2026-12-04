@@ -1,0 +1,232 @@
+# Agent Grand Maître : recherches, mesures et plan d'entraînement
+
+Document de passation pour la prochaine session (entraînement sur Google Colab).
+État au 4 décembre 2026, commit de `main` qui ajoute ce fichier.
+
+## TL;DR
+
+- Agent recommandé : **Grand Maître** (`agents/grandmaster_agent.py`, menu 6). Recherche
+  exhaustive sur bitboard 64 bits + évaluation heuristique à poids réglés par simulation
+  + expectimax sur les pièces suivantes dès 12 cases pleines.
+- En simulation (pièces uniformes, sans aide) : **157 tours de survie moyenne**, 2,55 M points
+  moyens / 1,40 M médians sur 300 tours, contre 29 tours pour l'ancien meilleur agent (Tacticien).
+- Sur le vrai téléphone (4 décembre 2026, première vraie session) : partie neuve lancée à 17:30,
+  **246 tours en 20 min sans erreur**, un seul combo cassé (107, impossible à éviter, vérifié à la
+  main), combo 280 au tour 246, **score réel 3 487 384 à 17:50:22**, puis 4 232 374 quelques minutes
+  plus tard (record de l'utilisateur : 7 804 255).
+- Le score et le record sont maintenant **lus à l'écran** (`autopilot/score_reader.py`) et enregistrés
+  à chaque tour dans `logs/turns_*.jsonl`, à côté du score du modèle : de quoi caler le barème.
+- Grosse inconnue restante : **la vraie distribution des pièces** (mesurable avec les mêmes journaux).
+
+## 1. Ce que l'on sait du jeu
+
+### Règles certaines (code + observations)
+- Grille 8x8, 3 pièces par tour, à poser toutes dans l'ordre voulu ; pas de rotation.
+- Une ligne ou colonne pleine s'efface (plusieurs à la fois possible).
+- 17 familles de pièces / 46 orientations reconnues par la vision (`VALID_SHAPES_TUPLES` dans
+  `autopilot/vision.py`), regroupées en familles dans `FAMILIES` (grandmaster_agent.py).
+
+### Combo (streak)
+- Modèle utilisé partout : `combo += lignes effacées` à chaque pose qui efface ; le combo casse
+  quand **4 poses de suite n'effacent rien** (`ANDROID_COMBO_WINDOW = 4`, `AGENT_COMBO_WINDOW = 4`).
+- L'utilisateur a confirmé que 4 correspond à ce qu'il voit en jeu.
+- Les sites web disent souvent « une pose sans effacer casse la streak » : **faux pour la version
+  Android jouée ici** (sources contradictoires, voir § 6).
+- Mesuré en simulation (96 parties, mêmes graines) :
+  - jeu à 4, agent planifie avec 4 : 157 tours, 2,55 M points ;
+  - jeu à 4, agent planifie avec 3 (marge de sécurité) : 142 tours, 1,92 M moyenne / 1,09 M médiane (−25 %) ;
+  - jeu à 3, agent planifie avec 4 (sans expectimax) : combo max moyen 28, −80 % de points.
+  - Donc : si une streak casse un jour après seulement 3 poses, passer `AGENT_COMBO_WINDOW` à 3.
+
+### Score : barème NON connu
+- Modèle actuel : `clear_points(lignes, combo) = 80 x lignes x combo` (après incrément du combo)
+  + 1 point par case posée. Défini dans `autopilot/planner.py`, utilisé par le simulateur et par
+  le score « estimé » de la fenêtre Pygame.
+- Observations de l'utilisateur (citées telles quelles) : « sans combo une ligne c'est 40, avec un
+  gros cube qui clear 3 lignes ça affiche combo 4 +952 et encore avec un cube qui clear 2 autres
+  lignes ça met combo 8 +1078 ». Modèle : 960 (vs 952) et 1280 (vs 1078). Le « combo 8 » après
+  « combo 4 » + 2 lignes ne colle pas avec `combo += lignes` (attendu 6) : soit d'autres effacements
+  ont eu lieu entre les deux, soit le compteur affiché n'est pas celui modélisé. **À clarifier.**
+- Session réelle du 4 décembre, à 17:50:22 (tour 246, 325 effacements) : **modèle cumulé 3 609 680
+  vs score réel 3 487 384 (−3,4 %)**. Le modèle est donc bon en cumul.
+- Mais une capture au même moment montre un gain affiché **« +16180 » pour 1 ligne à notre combo
+  279/280**, là où le modèle donne 22 320 / 22 400. Le vrai barème est probablement **moins que linéaire
+  en combo à haut niveau** (et donc plus généreux que le modèle à bas combo, puisque le cumul colle),
+  ou notre compteur de combo n'est pas celui du jeu. À ajuster avec les champs `score` / `score_est`
+  des journaux JSONL (régression des gains par tour sur lignes, combo, cases posées).
+- Scores lus à la suite sur l'écran (même partie) : 3 487 384, 3 519 832, 3 536 184 (17:50:22 → 31),
+  puis 4 063 023 → 4 063 032 (+9 = une pièce de 9 cases posée sans effacer : **1 point par case posée
+  confirmé**), 4 175 592, 4 194 442, 4 213 371, 4 232 374.
+
+### Distribution des pièces : inconnue
+- Le simulateur tire **uniformément les 17 familles** puis une orientation, **sans garantie que
+  les pièces rentrent**. C'est volontairement plus dur que le vrai jeu (hypothèse prudente).
+- Le web n'a rien d'officiel ; des clones parlent de pondération selon le remplissage, et une
+  analyse non vérifiée affirme que le jeu peut donner des triplets impossibles. Rien de fiable.
+- Mesurable maintenant : chaque tour réel est enregistré dans `logs/turns_*.jsonl` (champ `pieces`).
+
+## 2. Architecture de l'agent Grand Maître
+
+Fichier : `agents/grandmaster_agent.py`. Point d'entrée : `GrandmasterAgent.plan_turn(grid, shapes,
+current_combo, mslc_entrant)` → `[(slot, r, c, form), ...]`, appelé via un crochet au début de
+`plan_entire_turn_sequence` (`autopilot/planner.py`).
+
+1. **Bitboard** : grille = entier 64 bits (bit `r*8+c`). Ancrages possibles d'une pièce =
+   `ET` de décalages de la grille libre ; pose = `OU` ; effacement = masques `ROWS`/`COLS`.
+2. **Recherche du tour** (`search_turn`) : tous les ordres (3! = 6) et toutes les positions ; les
+   états identiques `(grille, pièces restantes, mslc, combo)` sont fusionnés ; beam de 300 classé
+   par `quick_eval` entre deux pièces ; les 60 meilleures feuilles reçoivent `full_eval`.
+   Si le beam bloque une solution complète, on relance sans beam.
+3. **Récompenses de chemin** (pendant le tour) : par ligne `line` + `combo_line x min(combo, 60)` ;
+   casse du combo `combo_break + combo_break_lvl x combo` ; risque de fin de tour
+   `mslc x (mslc_end + mslc_end_lvl x combo)` si un combo est actif.
+4. **Évaluation de grille** (`full_eval`) : cases pleines, cases isolées, transitions vide/plein,
+   cases « mortes » (aucune pièce de 3+ cases ne peut les couvrir), probabilité qu'une pièce
+   aléatoire ne rentre pas (`miss`), fragilité (peu de positions pour une famille, surtout les
+   grosses pièces), nombre de zones vides, lignes à 7/8 et 6/8.
+5. **Expectimax** (`_lookahead`) : si la grille a ≥ 12 cases pleines, les 8 meilleures fins de tour
+   distinctes sont départagées en tirant 10 triplets aléatoires (nombres aléatoires communs à tous
+   les candidats) et en jouant le meilleur tour pour chacun (beam 40) ; triplet injouable = −400.
+   Budget 3 s par tour.
+6. Poids actuels : dictionnaire `WEIGHTS` en tête de fichier, réglés par `tools/tune.py`.
+
+Temps de réflexion réel sur le téléphone : 0,48 s en moyenne, 2,2 s au maximum (session du 4/12).
+
+## 3. Outils hors ligne
+
+| Outil | Rôle |
+|---|---|
+| `tools/benchmark.py` | Parties complètes simulées ; chaque coup est revérifié indépendamment de l'agent. `--agent grandmaster grandmaster-fast tacticien elite`, `--games`, `--max-turns`, `--seed`, `--weights '{"cle": val}'`, `--true-window`, `--procs`. |
+| `tools/tune.py` | Méthode d'entropie croisée (CEM) sur les poids. `--objective score\|survival` (moyenne géométrique), `--gens --pop --elite --games --max-turns --procs`. Les graines changent à chaque génération. |
+| `tests/` | 14 tests hors ligne (`python -m pytest tests -p no:asyncio`) : bitboard vs simulation liste, ancrages vs force brute, plans légaux, protocole scrcpy, HUD, lecture du score sur vraies captures. |
+
+`grandmaster-fast` = sans expectimax (~30 ms/tour) : c'est lui qu'on utilise pour régler vite.
+
+Pièges rencontrés :
+- Windows + `multiprocessing` (spawn) : le script doit être un vrai fichier, pas du stdin.
+- 16 processus x expectimax = RAM saturée (15,9 Go) : le système a tué les expériences. Utiliser `--procs 6`.
+- **Ne jamais lancer de calcul lourd pendant une vraie partie** : l'expectimax a un budget en
+  secondes, donc un CPU chargé rend l'agent plus faible.
+
+## 4. Résultats mesurés (simulation, pièces uniformes sans aide)
+
+| Agent | Parties | Survie moy. (tours) | Points moy. / 300 tours | Médiane | Combo max moy. | Temps / tour |
+|---|---|---|---|---|---|---|
+| Tacticien v8 | 24 | 29 | – | – | 34 | 1,8 s |
+| Grand Maître v1, sans expectimax | 24 | 72 | – | – | 80 | 0,04 s |
+| Poids réglés, sans expectimax | 96 | 87 | 0,90 M | 0,27 M | 112 | 0,03 s |
+| Expectimax dès 22 cases | 96 | 125 | 1,52 M | 0,73 M | 146 | 0,26 s |
+| **Expectimax dès 12 cases (défaut)** | 96 | **157** | **2,55 M** | **1,40 M** | **207** | 0,68 s |
+| Expectimax dès 12 cases, 20 triplets | 96 | 160 | 2,67 M | 1,81 M | 210 | 2,0 s |
+
+Leçons :
+- Régler pour la **survie** puis pour le **score** : le réglage « score » a presque annulé le
+  bonus multi-lignes ; ce qui paie, c'est d'effacer à chaque tour pour ne jamais casser la streak.
+- L'expectimax est le plus gros gain (médiane x5) ; l'activer plus tôt (12 cases au lieu de 22) aide encore.
+- 20 triplets au lieu de 10 : +29 % de médiane mais 3 fois plus lent (option `{"la_samples": 20}`).
+- Expériences jamais terminées (tuées faute de RAM) : expectimax toujours actif (`la_min_filled: 0`),
+  12 candidats (`la_top: 12`), pénalité de mort 1000. À relancer sur Colab.
+- Même cet agent finit par mourir avec des pièces totalement aléatoires (77/96 parties avant 300 tours).
+
+## 5. Données réelles collectées (nouveau)
+
+Depuis ce commit, chaque session de `run_autopilot.py` écrit dans `logs/` (ignoré par git) :
+- `session_AAAAMMJJ_HHMMSS.log` : le journal lisible (avant : `blockblast_autopilot.log`, écrasé à chaque lancement) ;
+- `turns_AAAAMMJJ_HHMMSS.jsonl` : une ligne JSON par tour réel :
+
+```json
+{"turn": 12, "grid": ["11000000", "..."], "pieces": [[[1,1],[1,1]], [[1,1,1]], [[1],[1]]],
+ "combo": 34, "mslc": 1, "think_s": 0.41, "plan": [[0, 6, 0], [2, 0, 7], [1, 3, 3]],
+ "cleared": [1, 0, 2]}
+```
+
+Champs ajoutés ensuite : `score` et `best` (lus à l'écran en début de tour, `null` si illisible),
+`score_est` (score cumulé du modèle `clear_points` au même moment).
+
+`grid` = grille vue par la caméra en début de tour, `pieces` = formes vues dans les 3 emplacements,
+`plan` = `[emplacement, ligne, colonne]` dans l'ordre joué, `cleared` = lignes effacées par chaque pose
+(simulées). La session du 4/12 (218+ tours) est dans `blockblast_autopilot.log` (ancien format texte,
+la grille et les pièces y sont aussi, dessinées en `■`/`·`).
+
+## 6. Sources web consultées (aucune n'est officielle)
+
+- Combo/streak : https://blockblast.free/wiki/scoring-and-combos/ ,
+  https://playgama.com/blog/game-faqs/how-do-streaks-function-in-block-blast-game/ ,
+  https://playgama.com/blog/game-faqs/how-do-combos-work-and-how-to-get-them-in-block-blast/ —
+  disent « 1 pose sans effacer = streak perdue », contredit par le téléphone (fenêtre 4).
+- Barème : https://blockblastplay.com/scoring-and-combos/ , https://blockblastsolve.com/block-blast-scoring-formula/ ,
+  https://onlineblockblastsolver.com/block-blast-score-rules/ — 1 point par case posée fait consensus ;
+  10 vs 80 points par ligne et combo multiplicatif vs additif ne font pas consensus.
+- Génération des pièces : https://blockblastsolverss.com/is-block-blast-rigged/ ,
+  https://ayoships.com/breakdowns/block-blast , https://github.com/dffge552/block-blast — rien de vérifié.
+- IA de jeux proches : https://github.com/Stypox/1010-ai (1010!, force brute) ; pour 2048, la référence
+  est l'expectimax + bitboard + réseaux n-tuple appris par TD : https://github.com/moporgic/TDL2048 ;
+  poids heuristiques réglés par CMA-ES : https://github.com/zj-0/2048Solver ; table de transposition
+  Zobrist : https://github.com/ziap/2048-ai .
+
+## 7. Plan d'entraînement sur Google Colab (prochaine session)
+
+Ordre conseillé : d'abord rendre le simulateur fidèle, ensuite entraîner. Un agent réglé sur un
+mauvais simulateur optimise la mauvaise chose.
+
+### Étape 0 : rendre le simulateur fidèle (sur le PC, avant Colab)
+1. **Distribution des pièces** : parser `logs/turns_*.jsonl` (+ l'ancien `blockblast_autopilot.log`),
+   compter les familles/orientations, tester si la distribution dépend du remplissage de la grille
+   (ex. khi² par tranche de cases pleines) et si le jeu garantit que le triplet est jouable. Remplacer
+   `sample_piece` par la distribution mesurée (garder l'uniforme comme scénario « dur »).
+2. **Barème** : la lecture du score est faite (`autopilot/score_reader.py`, gabarits de chiffres
+   construits depuis 8 vraies captures, testée sur captures réelles + compression JPEG forte). Reste à
+   ajuster `clear_points` : gain réel d'un tour = `score(t+1) − score(t)`, à expliquer par les cases
+   posées et les lignes effacées (`cleared`) au combo du moment. Attention : le score affiché peut être
+   en cours d'animation au moment de la lecture (gain d'un tour reporté sur le suivant).
+   Si la police du jeu change : nouvelles captures (`adb exec-out screencap -p`) puis
+   `tools/build_digit_templates.py`.
+
+### Étape 1 : réglage massif des poids (CPU Colab)
+- `tools/tune.py --objective score` avec plus de parties par candidat (le bruit est énorme : la
+  médiane bouge de ±20 % entre deux lots de 96 parties). Envisager CMA-ES (paquet `cma`) à la place
+  de la CEM maison.
+- Lancer aussi les expériences inachevées (§ 4) avec l'expectimax.
+- Colab gratuit = 2 vCPU : le Python pur est le goulot. Options : `numba` sur `search_turn`/`full_eval`
+  (ce sont des entiers 64 bits : facile à compiler), ou plusieurs runtimes en parallèle.
+
+### Étape 2 : fonction de valeur apprise (GPU Colab)
+- Générer des millions d'états avec `grandmaster-fast` (et de l'exploration) : après-état = grille
+  64 bits + combo + mslc ; cible = points futurs sur un horizon (ex. 50 tours) ou survie (Monte-Carlo
+  returns), ou apprentissage TD(0) sur les après-états comme TDL2048.
+- Modèles candidats : réseau n-tuple (rapide en CPU à l'inférence, l'état de l'art pour 2048) ou
+  petit CNN 8x8 (GPU pour l'entraînement, exporter en NumPy pour l'inférence).
+- Intégration : remplacer ou compléter `full_eval` dans `search_turn` ; **distiller l'expectimax**
+  (apprendre à prédire sa valeur) pour avoir sa qualité au coût de la recherche rapide.
+- Boucle d'amélioration : nouvelle valeur → nouvelles parties → nouvel entraînement.
+- Torch n'est **pas** installé localement (disque C: presque plein, ~800 Mo libres) : entraîner sur
+  Colab, ramener des poids légers (NumPy `.npz`) pour ne pas dépendre de torch sur le PC.
+
+### Protocole d'évaluation (ne pas changer)
+- `python tools/benchmark.py --agent grandmaster --games 96 --max-turns 300 --seed 777000`
+  (mêmes graines = mêmes pièces pour tous) ; comparer **médiane et moyenne des points**, survie,
+  combo max, temps/tour. Base à battre : 157 tours, 2,55 M moyenne, 1,40 M médiane, 0,68 s/tour.
+- Garder un temps/tour réel < ~1 s (au-delà, le jeu devient lent, et le budget de l'expectimax est en secondes).
+
+## 8. Environnement (pour ne pas refaire les mêmes erreurs)
+
+- Téléphone : Nothing A142, **Android 16 (SDK 36)**, écran 1084x2412, débogage USB autorisé.
+- `py-scrcpy-client` est mort (son serveur 1.20 plante sur Android 14+) : remplacé par
+  `autopilot/scrcpy_client.py` + `autopilot/scrcpy-server` (serveur officiel **v4.1**, la version
+  doit correspondre exactement à `SERVER_VERSION`). Protocole : `tunnel_forward=true`, octet factice,
+  nom de l'appareil (64 octets) sur le socket vidéo, flux H.264 brut (`send_frame_meta=false`,
+  `send_stream_meta=false`), toucher = message de 32 octets (type 2, pointeur −2 = doigt).
+- venv : `.venv` géré par `uv` (pas de pip dedans) : `uv pip install --python .venv/Scripts/python.exe ...`.
+  Lancer avec `.venv\Scripts\python run_autopilot.py --agent 6`. Le Python système n'a pas gymnasium.
+- Sorties console en cp1252 quand elles sont redirigées : mettre `PYTHONIOENCODING=utf-8`.
+- Fenêtre Pygame : score/record **lus à l'écran** (repli sur l'estimation `clear_points` si illisible),
+  + panneau de statistiques et 3 graphiques (score, combo, points par tour).
+- Captures d'écran sans déranger une partie en cours : `adb exec-out screencap -p` (lecture seule).
+  Ne pas lancer un 2e serveur scrcpy ni envoyer de toucher pendant une partie.
+
+## 9. Questions ouvertes pour l'utilisateur
+
+1. Le « combo » affiché par le jeu correspond-il à notre compteur (logué) ? Une capture d'écran pendant
+   un effacement (le jeu affiche « combo N ») suffit à comparer.
+2. Le « combo 8 » après « combo 4 » + 2 lignes : y a-t-il eu d'autres effacements entre les deux ?
+3. Le jeu propose-t-il parfois un triplet impossible à placer ? (si jamais : la distribution est aidée)
