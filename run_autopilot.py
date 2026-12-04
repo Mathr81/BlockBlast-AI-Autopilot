@@ -433,10 +433,13 @@ def main():
                   moves=moves, clear_moves=clear_moves, think_total=think_total,
                   think_n=think_n, think_max=think_max, hist=hist,
                   elapsed=time.perf_counter() - session_start)
-        os.makedirs(os.path.dirname(RESUME_PATH), exist_ok=True)
-        with open(RESUME_PATH + ".tmp", "w", encoding="utf-8") as f:
-            json.dump(st, f)
-        os.replace(RESUME_PATH + ".tmp", RESUME_PATH)  # jamais de fichier à moitié écrit
+        try:
+            os.makedirs(os.path.dirname(RESUME_PATH), exist_ok=True)
+            with open(RESUME_PATH + ".tmp", "w", encoding="utf-8") as f:
+                json.dump(st, f)
+            os.replace(RESUME_PATH + ".tmp", RESUME_PATH)  # jamais de fichier à moitié écrit
+        except OSError as e:  # disque plein... : la partie continue, seule la sauvegarde manque
+            logging.warning(f"[!] Sauvegarde impossible ({e.strerror}) : la partie continue.")
 
     def refresh_panel():
         """Panneau de droite de la fenêtre Pygame : chiffres clés + graphiques."""
@@ -728,8 +731,11 @@ def main():
             if use_pygame:
                 refresh_panel()
             if ENABLE_LOGGING:
-                with open(TURNS_FILE_PATH, "a", encoding="utf-8") as f:
-                    f.write(json.dumps(turn_rec) + "\n")
+                try:
+                    with open(TURNS_FILE_PATH, "a", encoding="utf-8") as f:
+                        f.write(json.dumps(turn_rec) + "\n")
+                except OSError as e:
+                    logging.warning(f"[!] Journal JSONL non ecrit ({e.strerror}).")
             save_state(mslc)
 
             notify_periodic_stats(session_stats(), _encode_jpg(screenshot))
@@ -739,7 +745,7 @@ def main():
     except KeyboardInterrupt:
         logging.info("\n[-] Arrete.")
     except OSError as e:  # téléphone débranché en plein geste : la dernière pose réussie est sauvegardée
-        stop_reason = "connexion perdue"
+        stop_reason = f"connexion perdue : {e.strerror or e}"
         logging.error(f"[!] Connexion au telephone perdue : {e}")
     except Exception:
         stop_reason = "erreur, voir le journal"
