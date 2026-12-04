@@ -27,6 +27,34 @@ def clear_points(lines, combo):
     return 80 * lines * combo
 
 
+def combo_offset(recs, window=4):
+    """Écart moyen (combo du jeu - le nôtre) déduit du score lu, sur des tours consécutifs
+    du journal JSONL (le dernier ne sert que pour son score de début de tour).
+    Inverse de clear_points : le score à l'écran défile, un tour isolé est trop bruité.
+    None si inexploitable : score manquant, trou, All Clear (bonus inconnu), trop peu de lignes."""
+    if len(recs) < 2 or recs[0].get("score") is None or recs[-1].get("score") is None:
+        return None
+    if any(b["turn"] != a["turn"] + 1 for a, b in zip(recs, recs[1:])):
+        return None
+    cells = ours = lines = 0
+    for r in recs[:-1]:
+        if r.get("all_clear"):
+            return None
+        c, m = r["combo"], r["mslc"]
+        for (i, _, _), L in zip(r["plan"], r["cleared"]):
+            cells += sum(map(sum, r["pieces"][i]))
+            if L:
+                c += L; m = 0; ours += L * c; lines += L
+            else:
+                m += 1
+                if m >= window:
+                    c = 0
+    if lines < 8:
+        return None
+    real = recs[-1]["score"] - recs[0]["score"] - cells
+    return real / 80 / lines - ours / lines
+
+
 def simulate_local_placement(grid_list, form, r, c):
     """
     Pose `form` à (r, c) sur une copie de `grid_list`.

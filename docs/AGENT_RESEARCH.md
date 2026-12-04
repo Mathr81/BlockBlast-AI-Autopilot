@@ -255,6 +255,15 @@ Rafales de captures `screencap` (lecture seule) recoupées avec les journaux :
   6 bons sur 11 en validation croisée avec seulement 11 exemples : il faut beaucoup plus d'exemples.
   Idée : les étiqueter automatiquement avec le combo déduit du score (gain ÷ 80 ÷ lignes), puis ne
   recaler notre compteur que sur deux lectures concordantes.
+- **Contrôle par le score (branché le 5/12)** : plutôt que le popup, `planner.combo_offset` inverse
+  `clear_points` sur les 10 derniers tours (score lu - cases posées) ÷ 80 ÷ lignes = combo moyen du
+  jeu. Un tour isolé est inutilisable (le compteur à l'écran défile encore lors de la capture : gains
+  alternés 9 166 / 536), 10 tours suffisent. Rejoué sur la partie à 8 M : écart stable de -35 dès
+  le tour 495 ; partie du 5/12 : ±6 au plus. Tous les 5 tours, si deux écarts successifs dépassent
+  max(10, combo/8) et concordent, le bot recale `current_combo` (ligne `[COMBO]` du journal).
+  Fenêtres avec All Clear ignorées (bonus inconnu : ~+10 k à combo 15).
+- **Faux Revive** : l'animation du All Clear allumait les 2 pixels verts du bouton Revive. Le test
+  exige maintenant qu'au moins une pièce du jeu ne rentre plus (`vision.game_over_possible`).
 - Attention au disque : des rafales de PNG plein écran ont rempli C: et arrêté une partie. Garder des
   découpes JPEG.
 

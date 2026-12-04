@@ -16,6 +16,7 @@ Structure du projet :
         master_tactician_agent.py  ← Agent principal (heuristiques, évaluation)
 """
 import argparse
+from collections import deque
 import glob
 import json
 import os
@@ -45,7 +46,9 @@ from autopilot.vision import (
     capture_and_extract, shapes_are_valid,
     get_trimmed_shape_form, extract_grid, fits_anywhere, game_over_possible,
 )
-from autopilot.planner import clear_points, plan_entire_turn_sequence, simulate_local_placement
+from autopilot.planner import (
+    clear_points, combo_offset, plan_entire_turn_sequence, simulate_local_placement,
+)
 from autopilot.score_reader import read_scores
 from autopilot.control import (
     check_revive, handle_revive, check_skin, reset_skin,
@@ -391,6 +394,7 @@ def main():
     score_est = 0       # barème du simulateur (clear_points), gardé pour le recaler sur le vrai
     real_score = real_best = None   # lus à l'écran (autopilot/score_reader.py)
     hist = {"score": [], "combo": [], "gain": []}
+    recent_recs = deque(maxlen=11); last_off = None  # contrôle du combo par le score lu
     moves = clear_moves = combos_broken = think_n = 0; think_total = think_max = 0.0
     best_before = None; record_notified = False  # record au début de la partie (notif « record »)
     if resume:
@@ -554,6 +558,7 @@ def main():
             if s_read is not None and real_score is not None and s_read < real_score // 10:
                 logging.warning(f"[!] Score {s_read} << {real_score} : nouvelle partie ? Combo remis a 0.")
                 current_combo = mslc = 0; best_before = None; record_notified = False
+                recent_recs.clear(); last_off = None
             if s_read is not None and (real_score is None or s_read >= real_score
                                        or s_read < real_score // 10):
                 real_score = s_read
@@ -729,6 +734,21 @@ def main():
                     update_hud(env, shown_score(), 0, f"COMBO {current_combo} PERDU")
                 notify_combo_broken(turn, current_combo)
                 current_combo = 0; combos_broken += 1
+
+            # Le jeu casse parfois le combo sans qu'on le prévoie (ou l'inverse) : tous les
+            # 5 tours, on compare au combo déduit du score des 10 derniers tours.
+            turn_rec["all_clear"] = turn_had_all_clear
+            recent_recs.append(turn_rec)
+            if len(recent_recs) == recent_recs.maxlen and turn % 5 == 0:
+                off = combo_offset(list(recent_recs), ANDROID_COMBO_WINDOW)
+                tol = max(10, current_combo / 8)  # bruit : le score à l'écran défile encore
+                if (off is not None and last_off is not None
+                        and abs(off) >= tol and abs(off - last_off) <= tol / 2):
+                    fixed = max(0, current_combo + round(off))
+                    logging.info(f"  [COMBO] D'apres le score, le jeu est a ~{fixed} "
+                                 f"et non {current_combo} : recale.")
+                    current_combo = fixed; recent_recs.clear(); off = None
+                last_off = off
 
             last_had_clears = turn_had_clears; last_had_all_clear = turn_had_all_clear
             persisted_grid = np.array(sim_grid, dtype=np.int8)
