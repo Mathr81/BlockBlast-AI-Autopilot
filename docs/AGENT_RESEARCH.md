@@ -38,10 +38,17 @@ Document de passation pour la prochaine session (entraînement sur Google Colab)
   - jeu à 3, agent planifie avec 4 (sans expectimax) : combo max moyen 28, −80 % de points.
   - Donc : si une streak casse un jour après seulement 3 poses, passer `AGENT_COMBO_WINDOW` à 3.
 
-### Score : barème NON connu
-- Modèle actuel : `clear_points(lignes, combo) = 80 x lignes x combo` (après incrément du combo)
-  + 1 point par case posée. Défini dans `autopilot/planner.py`, utilisé par le simulateur et par
-  le score « estimé » de la fenêtre Pygame.
+### Score : barème mesuré le 5/12 (au score lu, 2 parties réelles)
+- **`clear_points(L, combo) = 80 x L x combo x max(1, L - 1)`** (combo après incrément) + 1 point
+  par case posée. Tours dont les deux lectures du score sont complètes : 1 et 2 lignes d'un coup
+  collent à 0,97-0,99 ; **3 lignes d'un coup paient ~x1,8 (x2 moins les cases partagées quand ligne
+  et colonne se croisent), 4 lignes ~x2,9** (tours 243-244, 248, 289 et 252 du 5/12). Peu de cas à
+  3-4 lignes (5) : à reconfirmer avec plus de journaux. Bonus All Clear : inconnu (~+10 k à combo 15).
+- **Conséquence pour l'agent (pas encore exploitée)** : à combo 200, une pose qui efface 3 lignes
+  rapporte 96 k contre 48 k pour 3 poses d'une ligne. L'agent ne connaît pas cette prime (il ne
+  lit pas `clear_points`). Les résultats de simulation du § 4 datent de l'ancien barème linéaire :
+  à refaire, puis régler un poids « gros effacement » (voir § 7).
+- Historique, ancien modèle linéaire (`80 x lignes x combo`) :
 - Observations de l'utilisateur (citées telles quelles) : « sans combo une ligne c'est 40, avec un
   gros cube qui clear 3 lignes ça affiche combo 4 +952 et encore avec un cube qui clear 2 autres
   lignes ça met combo 8 +1078 ». Modèle : 960 (vs 952) et 1280 (vs 1078). Le « combo 8 » après

@@ -20,11 +20,16 @@ from autopilot.config import (
 # ─────────────────────────────────────────────────────────────────────
 # SIMULATION
 # ─────────────────────────────────────────────────────────────────────
+def line_bonus(lines):
+    """Prime des gros effacements, mesurée au score lu le 5/12 : x1 pour 1-2 lignes d'un coup,
+    ~x2 pour 3, ~x3 pour 4 (un peu moins quand ligne et colonne se croisent : cases partagées)."""
+    return max(1, lines - 1)
+
+
 def clear_points(lines, combo):
-    """Points d'un effacement : 10/case effacée x compteur de combo (après cet effacement).
-    shortcut: barème non officiel (les sources se contredisent) ; seul le fait que le gain
-    croît avec le combo compte pour classer les agents. À recaler si on mesure le vrai barème."""
-    return 80 * lines * combo
+    """Points d'un effacement : 80/ligne x compteur de combo (après cet effacement) x prime.
+    Vérifié sur 2 parties réelles (docs/AGENT_RESEARCH.md § 8 bis) ; bonus All Clear inconnu."""
+    return 80 * lines * combo * line_bonus(lines)
 
 
 def combo_offset(recs, window=4, min_lines=8):
@@ -43,8 +48,9 @@ def combo_offset(recs, window=4, min_lines=8):
         c, m = r["combo"], r["mslc"]
         for (i, _, _), L in zip(r["plan"], r["cleared"]):
             cells += sum(map(sum, r["pieces"][i]))
-            if L:
-                c += L; m = 0; ours += L * c; lines += L
+            if L:  # lignes pondérées par la prime : le combo du jeu multiplie le tout
+                w = L * line_bonus(L)
+                c += L; m = 0; ours += w * c; lines += w
             else:
                 m += 1
                 if m >= window:
