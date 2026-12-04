@@ -3,6 +3,20 @@ import sys
 import os
 import numpy as np
 
+# Couleurs de la fenêtre : "light" reprend l'apparence d'origine
+THEMES = {
+    "light": {"bg": (220, 220, 220), "grid": (255, 255, 255), "outline": (0, 0, 0),
+              "lines": (200, 200, 200), "cell_border": (0, 0, 0), "text": (135, 135, 135),
+              "ink": (0, 0, 0), "panel": (205, 205, 205), "label": (110, 110, 110),
+              "value": (50, 50, 50), "chart_title": (90, 90, 90), "chart_bg": (245, 245, 245),
+              "chart_border": (160, 160, 160), "overlay_text": (80, 80, 80)},
+    "dark": {"bg": (22, 24, 30), "grid": (34, 37, 46), "outline": (72, 78, 94),
+             "lines": (50, 54, 66), "cell_border": (96, 102, 120), "text": (165, 171, 186),
+             "ink": (226, 229, 236), "panel": (30, 33, 41), "label": (138, 144, 160),
+             "value": (226, 229, 236), "chart_title": (165, 171, 186), "chart_bg": (19, 21, 27),
+             "chart_border": (62, 67, 82), "overlay_text": (214, 217, 226)},
+}
+
 
 class BlockGameRenderer:
     """Renderer for visualizing the block placement game."""
@@ -24,7 +38,7 @@ class BlockGameRenderer:
         # Constants
         self.INIT_WIDTH = 1200
         self.INIT_HEIGHT = 800
-        self.BACKGROUND_COLOR = (220, 220, 220)
+        self.set_theme("light")
         self.FPS = fps
         self.grid_line_width = 2
 
@@ -79,6 +93,15 @@ class BlockGameRenderer:
         self.panel_width = 0
         self.stats = []    # [(libellé, valeur)]
         self.series = {}   # {titre: (valeurs, couleur RGB)}
+
+    def set_theme(self, name):
+        """Change les couleurs de la fenêtre ('light' ou 'dark')."""
+        self.theme_name = name
+        self.theme = THEMES[name]
+        self.BACKGROUND_COLOR = self.theme["bg"]
+
+    def toggle_theme(self):
+        self.set_theme("light" if self.theme_name == "dark" else "dark")
 
     def make_font(self, size):
         """Helper to load custom or system font based on availability."""
@@ -159,7 +182,7 @@ class BlockGameRenderer:
     def draw_grid(self):
         dims = self.calculate_grid_dimensions()
         grid = pygame.Surface((dims["grid_side"], dims["grid_side"]))
-        grid.fill((255, 255, 255))
+        grid.fill(self.theme["grid"])
         # outline
         rect = pygame.Rect(
             dims["grid_pos_x"] - 2,
@@ -167,21 +190,21 @@ class BlockGameRenderer:
             dims["grid_side"] + 4,
             dims["grid_side"] + 4,
         )
-        pygame.draw.rect(self.main_screen, (0, 0, 0), rect)
+        pygame.draw.rect(self.main_screen, self.theme["outline"], rect)
         # lines
         step = (dims["grid_side"] - self.grid_line_width * 7) / 8
         pos = step
         for _ in range(7):
             pygame.draw.line(
                 grid,
-                (200, 200, 200),
+                self.theme["lines"],
                 (0, pos),
                 (dims["grid_side"], pos),
                 self.grid_line_width,
             )
             pygame.draw.line(
                 grid,
-                (200, 200, 200),
+                self.theme["lines"],
                 (pos, 0),
                 (pos, dims["grid_side"]),
                 self.grid_line_width,
@@ -198,7 +221,7 @@ class BlockGameRenderer:
                         x - 2, y - 2, dims["square_side"] + 4, dims["square_side"] + 4
                     )
                     fg = pygame.Rect(x, y, dims["square_side"], dims["square_side"])
-                    pygame.draw.rect(grid, (0, 0, 0), bg)
+                    pygame.draw.rect(grid, self.theme["cell_border"], bg)
                     pygame.draw.rect(grid, color, fg)
         # highlight
         if self.highlight_position:
@@ -241,10 +264,10 @@ class BlockGameRenderer:
                                 )
                                 bg = pygame.Rect(x - 2, y - 2, square + 4, square + 4)
                                 fg = pygame.Rect(x, y, square, square)
-                                pygame.draw.rect(self.main_screen, (0, 0, 0), bg)
+                                pygame.draw.rect(self.main_screen, self.theme["cell_border"], bg)
                                 pygame.draw.rect(self.main_screen, shape.color, fg)
                     key = ["E", "R", "T"][idx]
-                    text = self.make_font(24).render(key, True, (0, 0, 0))
+                    text = self.make_font(24).render(key, True, self.theme["ink"])
                     rect = text.get_rect(center=(cx, centers[idx] - square * 1.5))
                     self.main_screen.blit(text, rect)
 
@@ -340,7 +363,7 @@ class BlockGameRenderer:
                         bg_square = pygame.Rect(
                             pos_x - 2, pos_y - 2, square_side + 4, square_side + 4
                         )
-                        pygame.draw.rect(self.main_screen, (0, 0, 0), bg_square)
+                        pygame.draw.rect(self.main_screen, self.theme["cell_border"], bg_square)
                         pygame.draw.rect(self.main_screen, shape.color, square)
 
     def draw_score(self):
@@ -351,17 +374,17 @@ class BlockGameRenderer:
         fs = int(pad / 2)
         font_high = self.make_font(fs)
         self.main_screen.blit(
-            font_high.render("HIGH SCORE", True, (135, 135, 135)), (pad // 3, pad // 6)
+            font_high.render("HIGH SCORE", True, self.theme["text"]), (pad // 3, pad // 6)
         )
         self.main_screen.blit(
-            font_high.render(f"{int(self.game_state.highest_score):,}".replace(",", " "), True, (135, 135, 135)),
+            font_high.render(f"{int(self.game_state.highest_score):,}".replace(",", " "), True, self.theme["text"]),
             (pad // 3, pad // 1.3),
         )
         # Current score
         fs = int(pad / 1.3)
         font_sc = self.make_font(fs)
         self.displayed_score = self.game_state.score
-        text = font_sc.render(f"{int(self.displayed_score):,}".replace(",", " "), True, (135, 135, 135))
+        text = font_sc.render(f"{int(self.displayed_score):,}".replace(",", " "), True, self.theme["text"])
         r = text.get_rect(center=(width // 2, pad // 2))
         self.main_screen.blit(text, r)
 
@@ -377,7 +400,7 @@ class BlockGameRenderer:
         for i, msg in enumerate(reversed(self.game_state.combos[0])):
             font = self.make_font(int(pad / 3))
             surf.blit(
-                font.render(msg, True, (135, 135, 135)),
+                font.render(msg, True, self.theme["text"]),
                 (0, screen_h - font.get_linesize() * (i + 1)),
             )
         self.main_screen.blit(surf, ((x / 2) - screen_w / 2, (h / 2) - screen_h / 2))
@@ -386,7 +409,7 @@ class BlockGameRenderer:
         w, h = self.main_screen.get_size()
         self.game_over_alpha = min(150, self.game_over_alpha + self.TRANSITION_SPEED)
         overlay = pygame.Surface((w, h), pygame.SRCALPHA)
-        overlay.fill((220, 220, 220, self.game_over_alpha))
+        overlay.fill((*self.theme["bg"], self.game_over_alpha))
         self.main_screen.blit(overlay, (0, 0))
         # Text
         fs = w // 13
@@ -398,12 +421,12 @@ class BlockGameRenderer:
         )
         if msg == "NEW RECORD":
             self.game_state.highest_score = self.game_state.score
-        text = font.render(msg, True, (80, 80, 80))
+        text = font.render(msg, True, self.theme["overlay_text"])
         self.main_screen.blit(text, text.get_rect(center=(w // 2, (h // 20) * 7.5)))
         # Score
         fs = w // 15
         font2 = self.make_font(fs)
-        score = font2.render(str(self.game_state.score), True, (80, 80, 80))
+        score = font2.render(str(self.game_state.score), True, self.theme["overlay_text"])
         self.main_screen.blit(score, score.get_rect(center=(w // 2, (h // 20) * 12.5)))
         # Restart hint
         bg = pygame.Surface((w // 2, h // 15), pygame.SRCALPHA)
@@ -424,7 +447,7 @@ class BlockGameRenderer:
         transition_screen = pygame.Surface(
             (curr_main_width, curr_main_height), pygame.SRCALPHA
         )
-        transition_screen.fill((220, 220, 220, self.fade_alpha))
+        transition_screen.fill((*self.theme["bg"], self.fade_alpha))
         self.main_screen.blit(transition_screen, (0, 0))
 
         if self.fade_alpha == 0:
@@ -439,7 +462,7 @@ class BlockGameRenderer:
         transition_screen = pygame.Surface(
             (curr_main_width, curr_main_height), pygame.SRCALPHA
         )
-        transition_screen.fill((220, 220, 220, self.fade_alpha))
+        transition_screen.fill((*self.theme["bg"], self.fade_alpha))
         self.main_screen.blit(transition_screen, (0, 0))
 
         if self.fade_alpha == 255:
@@ -449,14 +472,14 @@ class BlockGameRenderer:
     def draw_agent_thinking(self):
         w, _ = self.main_screen.get_size()
         surf = pygame.Surface((w, 100), pygame.SRCALPHA)
-        surf.fill((220, 220, 220, 200))
+        surf.fill((*self.theme["bg"], 200))
         fs = 36
         font = self.make_font(fs)
-        surf.blit(font.render("Agent thinking...", True, (0, 0, 0)), (20, 20))
+        surf.blit(font.render("Agent thinking...", True, self.theme["ink"]), (20, 20))
         if self.highlight_position:
             idx, r, c = self.highlight_position
             act = f"Placing Shape {idx+1} at ({r},{c})"
-            surf.blit(font.render(act, True, (0, 0, 0)), (20, 60))
+            surf.blit(font.render(act, True, self.theme["ink"]), (20, 60))
         self.main_screen.blit(surf, (0, 0))
 
     def enable_stats_panel(self, width=440):
@@ -469,12 +492,12 @@ class BlockGameRenderer:
     def draw_stats_panel(self):
         W, H = self.main_screen.get_size()
         x0, pw = W - self.panel_width, self.panel_width
-        pygame.draw.rect(self.main_screen, (205, 205, 205), (x0, 0, pw, H))
+        pygame.draw.rect(self.main_screen, self.theme["panel"], (x0, 0, pw, H))
         font = self.make_font(17)
         y = 12
         for label, value in self.stats:
-            self.main_screen.blit(font.render(label, True, (110, 110, 110)), (x0 + 14, y))
-            v = font.render(_fmt(value) if isinstance(value, (int, float)) else str(value), True, (50, 50, 50))
+            self.main_screen.blit(font.render(label, True, self.theme["label"]), (x0 + 14, y))
+            v = font.render(_fmt(value) if isinstance(value, (int, float)) else str(value), True, self.theme["value"])
             self.main_screen.blit(v, (W - 14 - v.get_width(), y))
             y += font.get_linesize()
         if not self.series:
@@ -489,10 +512,10 @@ class BlockGameRenderer:
         last = _fmt(values[-1]) if values else "-"
         peak = _fmt(max(values)) if values else "-"
         self.main_screen.blit(
-            font.render(f"{title} : {last}  (max {peak})", True, (90, 90, 90)), (rect.x, rect.y - font.get_linesize() - 2)
+            font.render(f"{title} : {last}  (max {peak})", True, self.theme["chart_title"]), (rect.x, rect.y - font.get_linesize() - 2)
         )
-        pygame.draw.rect(self.main_screen, (245, 245, 245), rect)
-        pygame.draw.rect(self.main_screen, (160, 160, 160), rect, 1)
+        pygame.draw.rect(self.main_screen, self.theme["chart_bg"], rect)
+        pygame.draw.rect(self.main_screen, self.theme["chart_border"], rect, 1)
         if len(values) < 2 or rect.width < 4 or rect.height < 4:
             return
         step = max(1, len(values) // rect.width)          # toute la partie, compressée à la largeur

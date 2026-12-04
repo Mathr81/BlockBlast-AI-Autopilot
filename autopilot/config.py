@@ -26,6 +26,9 @@ PREVIEW_DELAY          = 0      # Délai avant d'exécuter un coup (0 = instanta
 DELAY_AFTER_SWIPE      = 0.15   # Pause en fin de tour
 SHORT_INTER_MOVE_DELAY = 0.05   # Pause entre deux pièces sans efface
 
+# ─── FENÊTRE PYGAME ───────────────────────────────────────────────────
+PYGAME_DARK_MODE = True   # thème sombre au démarrage ; touche D pour basculer
+
 # =====================================================================
 # ROBUSTESSE & RESCAN
 # =====================================================================

@@ -121,6 +121,7 @@ rebuilds combo / MSLC from the latest log. Unplugging while it runs also stops i
 |-----|--------|
 | `SPACE` / `P` | Pause / Resume |
 | `R` | Force a full grid re-scan |
+| `D` | Switch the window between dark and light theme (dark by default: `PYGAME_DARK_MODE` in `autopilot/config.py`) |
 | Close window | Stop the autopilot |
 
 ## Notifications (Discord / Telegram)

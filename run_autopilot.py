@@ -40,7 +40,7 @@ from autopilot.config import (
     PREVIEW_DELAY, DELAY_AFTER_SWIPE, SHORT_INTER_MOVE_DELAY,
     GRID_X, GRID_Y, GRID_W, GRID_H,
     ANDROID_COMBO_WINDOW,
-    GRID_VALIDATION_MAX_MISMATCH,
+    GRID_VALIDATION_MAX_MISMATCH, PYGAME_DARK_MODE,
 )
 from autopilot.vision import (
     capture_and_extract, shapes_are_valid,
@@ -303,7 +303,12 @@ def log_revive_pause():
     logging.info("[PAUSE] PUB REVIVE. Fermez-la puis ESPACE/P (ou ENTREE avec --no-pygame).")
     logging.info("="*80 + "\n")
 
-def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None):
+def toggle_theme(env):
+    """Touche D : bascule la fenêtre entre thème sombre et clair."""
+    env.renderer.toggle_theme(); env.render()
+
+
+def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None):
     """Attend en surveillant Revive et les touches Pygame."""
     start = time.perf_counter()
     while time.perf_counter() - start < delay:
@@ -313,6 +318,8 @@ def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None):
                 if ev.type == pygame.KEYDOWN:
                     if ev.key in (pygame.K_p, pygame.K_SPACE) or ev.unicode.lower() == 'p':
                         return "PAUSED"
+                    if env is not None and (ev.key == pygame.K_d or ev.unicode.lower() == 'd'):
+                        toggle_theme(env)
         raw = client.last_frame
         if raw is not None:
             sc = cv2.resize(raw, (1084, 2412))
@@ -373,7 +380,7 @@ def main():
         logging.error("[!] Pas de flux video."); client.stop(); return
 
     logging.info(f"[+] {client.device_name} {client.resolution} | Agent: {agent_name}")
-    logging.info("  R = Re-scan | ESPACE/P = Pause\n")
+    logging.info("  R = Re-scan | ESPACE/P = Pause | D = Theme clair/sombre\n")
     notify_session_start(agent_name, f"tour {resume['turn']}, combo {resume.get('current_combo', 0)}"
                                      if resume else None)
 
@@ -384,6 +391,7 @@ def main():
     env.reset(); time.sleep(1.0)
     if use_pygame:
         env.renderer.enable_stats_panel()
+        env.renderer.set_theme("dark" if PYGAME_DARK_MODE else "light")
 
     session_start = time.perf_counter()
     turn = 0; persisted_grid = None; manual_rescan = False; is_paused = False
@@ -483,6 +491,8 @@ def main():
                     if ev.type == pygame.KEYDOWN:
                         if ev.key == pygame.K_r or ev.unicode.lower() == 'r':
                             manual_rescan = True; logging.info("[!] Re-scan force.")
+                        if ev.key == pygame.K_d or ev.unicode.lower() == 'd':
+                            toggle_theme(env)
                         if ev.key in (pygame.K_p, pygame.K_SPACE) or ev.unicode.lower() == 'p':
                             is_paused = not is_paused
                             logging.info("[PAUSE]" if is_paused else "[REPRISE]")
@@ -503,7 +513,7 @@ def main():
                 delay = (ANIMATION_DELAY_ALL_CLEAR if last_had_all_clear
                          else ANIMATION_DELAY_CLEARED if last_had_clears
                          else ANIMATION_DELAY_NORMAL)
-                res = smart_sleep(client, delay, agent_name, use_pygame, persisted_grid)
+                res = smart_sleep(client, delay, agent_name, use_pygame, persisted_grid, env)
                 if res == "PAUSED": is_paused = True; continue
                 elif res == "REVIVED":
                     is_paused = True; env.reset(); persisted_grid = None
@@ -619,7 +629,7 @@ def main():
                 logging.warning("[!] Aucun coup — recuperation...")
                 rev_pau = False
                 for _ in range(3):
-                    res = smart_sleep(client, 1.2, agent_name, use_pygame, grid)
+                    res = smart_sleep(client, 1.2, agent_name, use_pygame, grid, env)
                     if res in ("REVIVED", "PAUSED"):
                         is_paused = True
                         if res == "REVIVED":
