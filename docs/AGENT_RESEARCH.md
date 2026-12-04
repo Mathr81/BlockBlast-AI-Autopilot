@@ -262,6 +262,16 @@ Rafales de captures `screencap` (lecture seule) recoupées avec les journaux :
   le tour 495 ; partie du 5/12 : ±6 au plus. Tous les 5 tours, si deux écarts successifs dépassent
   max(10, combo/8) et concordent, le bot recale `current_combo` (ligne `[COMBO]` du journal).
   Fenêtres avec All Clear ignorées (bonus inconnu : ~+10 k à combo 15).
+  Voie rapide : si 3 tours rapportent moins d'un quart des points attendus (combo >= 40), recalage
+  immédiat. Cas réel du 5/12 : main entière sans effacer au tour 123 (combo 138), puis 300 à 900
+  points par tour au lieu de 10 à 30 k. L'ancien contrôle a recalé au tour 140, la voie rapide
+  l'aurait fait au 126.
+- **Main entière sans effacer, bilan au score** : cassé aux tours 123 et 166 (5/12) et 588 (4/12),
+  conservé au tour 554 (4/12, +41 k au tour suivant). Le délai entre deux effacements ne les
+  distingue pas (6 s dans les deux cas). Règle toujours inconnue ; le contrôle par le score rattrape.
+- **Relancer le bot en pleine partie** : ne jamais le couper pendant un geste. Après un arrêt en plein
+  glissement, la pièce restée « en l'air » s'affiche comme posée et la sauvegarde est faussée.
+  Couper juste après la ligne `Fin tour` (le bot attend alors >= 1,15 s), ou mettre en pause (P).
 - **Faux Revive** : l'animation du All Clear allumait les 2 pixels verts du bouton Revive. Le test
   exige maintenant qu'au moins une pièce du jeu ne rentre plus (`vision.game_over_possible`).
 - Attention au disque : des rafales de PNG plein écran ont rempli C: et arrêté une partie. Garder des

@@ -739,16 +739,24 @@ def main():
             # 5 tours, on compare au combo déduit du score des 10 derniers tours.
             turn_rec["all_clear"] = turn_had_all_clear
             recent_recs.append(turn_rec)
-            if len(recent_recs) == recent_recs.maxlen and turn % 5 == 0:
-                off = combo_offset(list(recent_recs), ANDROID_COMBO_WINDOW)
+            recs = list(recent_recs); off = None
+            # Effondrement net sur 3 tours (combo cassé par le jeu, x100 sur les points) : tout de suite
+            fast = (combo_offset(recs[-4:], ANDROID_COMBO_WINDOW, min_lines=3)
+                    if current_combo >= 40 and len(recs) >= 4 else None)
+            if fast is not None and fast < -0.75 * current_combo:
+                off = fast
+            elif len(recs) == recent_recs.maxlen and turn % 5 == 0:
+                o = combo_offset(recs, ANDROID_COMBO_WINDOW)
                 tol = max(10, current_combo / 8)  # bruit : le score à l'écran défile encore
-                if (off is not None and last_off is not None
-                        and abs(off) >= tol and abs(off - last_off) <= tol / 2):
-                    fixed = max(0, current_combo + round(off))
-                    logging.info(f"  [COMBO] D'apres le score, le jeu est a ~{fixed} "
-                                 f"et non {current_combo} : recale.")
-                    current_combo = fixed; recent_recs.clear(); off = None
-                last_off = off
+                if (o is not None and last_off is not None
+                        and abs(o) >= tol and abs(o - last_off) <= tol / 2):
+                    off = o
+                last_off = o
+            if off is not None:
+                fixed = max(0, current_combo + round(off))
+                logging.info(f"  [COMBO] D'apres le score, le jeu est a ~{fixed} "
+                             f"et non {current_combo} : recale.")
+                current_combo = fixed; recent_recs.clear(); last_off = None
 
             last_had_clears = turn_had_clears; last_had_all_clear = turn_had_all_clear
             persisted_grid = np.array(sim_grid, dtype=np.int8)

@@ -22,3 +22,12 @@ def test_unusable_windows():
     assert combo_offset(recs[:5]) is None  # moins de 8 lignes
     recs[3]["all_clear"] = True
     assert combo_offset(recs) is None
+    frozen = _game(0)
+    frozen[-1]["score"] = frozen[0]["score"]  # lecture du score figée
+    assert combo_offset(frozen) is None
+
+
+def test_collapse_seen_on_short_window():
+    # Le jeu a cassé le combo (drift = -tout le combo) : visible dès 3 tours
+    off = combo_offset(_game(-40, turns=4), min_lines=3)
+    assert off < -0.75 * 43

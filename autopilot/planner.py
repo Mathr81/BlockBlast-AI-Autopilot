@@ -27,7 +27,7 @@ def clear_points(lines, combo):
     return 80 * lines * combo
 
 
-def combo_offset(recs, window=4):
+def combo_offset(recs, window=4, min_lines=8):
     """Écart moyen (combo du jeu - le nôtre) déduit du score lu, sur des tours consécutifs
     du journal JSONL (le dernier ne sert que pour son score de début de tour).
     Inverse de clear_points : le score à l'écran défile, un tour isolé est trop bruité.
@@ -49,9 +49,9 @@ def combo_offset(recs, window=4):
                 m += 1
                 if m >= window:
                     c = 0
-    if lines < 8:
-        return None
     real = recs[-1]["score"] - recs[0]["score"] - cells
+    if lines < min_lines or real <= 0:  # real <= 0 : score figé (lecture ratée), pas un vrai combo nul
+        return None
     return real / 80 / lines - ours / lines
 
 
