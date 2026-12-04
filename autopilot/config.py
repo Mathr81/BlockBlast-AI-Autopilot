@@ -42,7 +42,7 @@ DETECTION_RETRY_DELAY = 0.4
 # LOGGING
 # =====================================================================
 ENABLE_LOGGING = True
-LOG_FILENAME   = "blockblast_autopilot.log"
+LOG_DIR        = "logs"  # par session : session_*.log + turns_*.jsonl (tours réels, données d'entraînement)
 
 # =====================================================================
 # SKIN (reset automatique si thème alternatif détecté)

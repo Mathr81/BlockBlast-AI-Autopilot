@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import numpy as np
 
 from autopilot.config import ANDROID_COMBO_WINDOW
-from autopilot.planner import plan_entire_turn_sequence, simulate_local_placement
+from autopilot.planner import clear_points, plan_entire_turn_sequence, simulate_local_placement
 from agents.grandmaster_agent import sample_piece
 
 
@@ -48,13 +48,6 @@ def _to5x5(form):
     for i, row in enumerate(form):
         s[i, :len(row)] = row
     return s
-
-
-def clear_points(lines, combo):
-    """Points d'un effacement : 10/case effacée x compteur de combo (après cet effacement).
-    shortcut: barème non officiel (les sources se contredisent) ; seul le fait que le gain
-    croît avec le combo compte pour classer les agents. À recaler si on mesure le vrai barème."""
-    return 80 * lines * combo
 
 
 def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMBO_WINDOW):

@@ -20,6 +20,13 @@ from autopilot.config import (
 # ─────────────────────────────────────────────────────────────────────
 # SIMULATION
 # ─────────────────────────────────────────────────────────────────────
+def clear_points(lines, combo):
+    """Points d'un effacement : 10/case effacée x compteur de combo (après cet effacement).
+    shortcut: barème non officiel (les sources se contredisent) ; seul le fait que le gain
+    croît avec le combo compte pour classer les agents. À recaler si on mesure le vrai barème."""
+    return 80 * lines * combo
+
+
 def simulate_local_placement(grid_list, form, r, c):
     """
     Pose `form` à (r, c) sur une copie de `grid_list`.

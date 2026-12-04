@@ -16,6 +16,7 @@ Structure du projet :
         master_tactician_agent.py  ← Agent principal (heuristiques, évaluation)
 """
 import argparse
+import json
 import os
 import sys
 import time
@@ -29,7 +30,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 from autopilot.config import (
-    ENABLE_LOGGING, LOG_FILENAME,
+    ENABLE_LOGGING, LOG_DIR,
     GRID_RESCAN_FREQUENCY,
     ANIMATION_DELAY_ALL_CLEAR, ANIMATION_DELAY_CLEARED, ANIMATION_DELAY_NORMAL,
     MAX_DETECTION_RETRIES, DETECTION_RETRY_DELAY,
@@ -42,7 +43,8 @@ from autopilot.vision import (
     capture_and_extract, shapes_are_valid,
     get_trimmed_shape_form, extract_grid,
 )
-from autopilot.planner import plan_entire_turn_sequence, simulate_local_placement
+from autopilot.planner import clear_points, plan_entire_turn_sequence, simulate_local_placement
+from autopilot.score_reader import read_scores
 from autopilot.control import (
     check_revive, handle_revive, check_skin, reset_skin,
     execute_move,
@@ -54,7 +56,9 @@ from autopilot.notifier import (
     notify_ad_detected, notify_revive_detected,
 )
 
-LOG_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_FILENAME)
+RUN_ID = time.strftime("%Y%m%d_%H%M%S")
+LOG_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"session_{RUN_ID}.log")
+TURNS_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"turns_{RUN_ID}.jsonl")
 
 
 def _encode_jpg(frame) -> bytes | None:
@@ -116,6 +120,7 @@ def setup_logger():
     fmt = logging.Formatter('%(asctime)s [%(levelname)s] %(message)s',
                              datefmt='%Y-%m-%d %H:%M:%S')
     if ENABLE_LOGGING:
+        os.makedirs(os.path.dirname(LOG_FILE_PATH), exist_ok=True)
         fh = logging.FileHandler(LOG_FILE_PATH, mode='w', encoding='utf-8')
         fh.setFormatter(fmt); logger.addHandler(fh)
     ch = logging.StreamHandler(sys.stdout)
@@ -148,12 +153,25 @@ def sync_virtual_env_state(env, grid, shapes, preview_data=None):
         else:
             env.game_state.current_shapes.append(0)
 
-def update_title(agent_name, paused, combo, mslc):
+def update_title(agent_name, paused, combo, mslc, turn=0, max_combo=0):
     try:
         st = "PAUSE" if paused else "RUN"
         pygame.display.set_caption(
-            f"BlockBlast v8 [{agent_name}] {st} | Combo={combo} MSLC={mslc}")
+            f"BlockBlast v8 [{agent_name}] {st} | Tour {turn} | Combo={combo} "
+            f"(max {max_combo}) MSLC={mslc}")
     except Exception: pass
+
+def update_hud(env, score, combo, msg=None, best=None):
+    """Recopie score / record / combo dans l'état affiché par la fenêtre Pygame."""
+    gs = env.game_state
+    gs.score = score
+    if best is not None:
+        gs.highest_score = best  # record lu à l'écran = référence
+    if score > gs.highest_score:
+        gs.highest_score = score; gs.save_score(score)
+    if msg:
+        gs.combos[0].insert(-1, msg); gs.combos[0] = gs.combos[0][-8:]
+    gs.combos[1] = combo; gs.combos[0][-1] = f"COMBO {combo}"
 
 
 # ── Sélection agent ──────────────────────────────────────────────────
@@ -310,6 +328,8 @@ def main():
     else:
         env = BlockGameEnv(render_mode=None)
     env.reset(); time.sleep(1.0)
+    if use_pygame:
+        env.renderer.enable_stats_panel()
 
     session_start = time.perf_counter()
     turn = 0; persisted_grid = None; manual_rescan = False; is_paused = False
@@ -317,6 +337,38 @@ def main():
     current_combo = 0  # cumul de LIGNES effacees consecutivement (+=cleared par piece)
     mslc = 0           # blocs poses sans effacer, transmis entre tours
     max_combo = 0; total_clearings = 0
+    score_est = 0       # barème du simulateur (clear_points), gardé pour le recaler sur le vrai
+    real_score = real_best = None   # lus à l'écran (autopilot/score_reader.py)
+    hist = {"score": [], "combo": [], "gain": []}
+    moves = clear_moves = combos_broken = 0; think_total = think_max = 0.0
+
+    def shown_score():
+        return real_score if real_score is not None else score_est
+
+    def refresh_panel():
+        """Panneau de droite de la fenêtre Pygame : chiffres clés + graphiques."""
+        el = time.perf_counter() - session_start
+        gained = shown_score() - (hist["score"][0] if hist["score"] else 0)
+        last = hist["gain"][-20:]
+        env.renderer.stats = [
+            ("Score" + (" (lu)" if real_score is not None else " (estime)"), shown_score()),
+            ("Record", real_best if real_best is not None else env.game_state.highest_score),
+            ("Tour", turn),
+            ("Duree", time.strftime("%H:%M:%S", time.gmtime(el))),
+            ("Points / min", int(gained / max(el / 60, 1e-9))),
+            ("Points / tour (20 der.)", int(sum(last) / max(1, len(last)))),
+            ("Combo / max", f"{current_combo} / {max_combo}"),
+            ("Combos casses", combos_broken),
+            ("Lignes effacees", total_clearings),
+            ("Coups qui effacent", f"{100 * clear_moves / max(1, moves):.0f} %"),
+            ("Reflexion moy / max", f"{think_total / max(1, turn):.2f} / {think_max:.2f} s"),
+            ("Cases pleines", int(np.sum(persisted_grid)) if persisted_grid is not None else 0),
+        ]
+        env.renderer.series = {
+            "Score": (hist["score"], (52, 120, 200)),
+            "Combo": (hist["combo"], (230, 140, 30)),
+            "Points par tour": (hist["gain"], (60, 170, 90)),
+        }
     consecutive_detection_failures = 0
     game_over_notified = False
     screenshot = None
@@ -334,7 +386,7 @@ def main():
                             logging.info("[PAUSE]" if is_paused else "[REPRISE]")
 
             if use_pygame:
-                update_title(agent_name, is_paused, current_combo, mslc)
+                update_title(agent_name, is_paused, current_combo, mslc, turn, max_combo)
             if is_paused and not use_pygame:
                 # Sans fenêtre Pygame, pas de touche ESPACE/P : on reprend via le terminal
                 input("[PAUSE] Appuyez sur ENTREE pour reprendre...")
@@ -394,6 +446,15 @@ def main():
                 logging.info("[*] Attente distribution valide..."); time.sleep(0.5); continue
             consecutive_detection_failures = 0
 
+            s_read, b_read = read_scores(screenshot)
+            # le score ne baisse jamais en cours de partie : une baisse = mauvaise lecture,
+            # sauf effondrement (nouvelle partie, score ~0)
+            if s_read is not None and (real_score is None or s_read >= real_score
+                                       or s_read < real_score // 10):
+                real_score = s_read
+            if b_read is not None:
+                real_best = b_read
+
             if should_scan:
                 grid_crop = screenshot[GRID_Y:GRID_Y+GRID_H, GRID_X:GRID_X+GRID_W]
                 grid = extract_grid(grid_crop)
@@ -421,7 +482,11 @@ def main():
 
             turn += 1
             log_state(turn, grid, shapes, current_combo, mslc)
+            hist["gain"].append(max(0, shown_score() - hist["score"][-1]) if hist["score"] else 0)
+            hist["score"].append(shown_score()); hist["combo"].append(current_combo)
             if use_pygame:
+                update_hud(env, shown_score(), current_combo, best=real_best)  # aussi après un revive
+                refresh_panel()
                 sync_virtual_env_state(env, grid, shapes); env.render()
 
             t0 = time.perf_counter()
@@ -429,6 +494,7 @@ def main():
                 grid, shapes, agent, agent_name,
                 current_combo=current_combo, mslc_entrant=mslc)
             elapsed = time.perf_counter() - t0
+            think_total += elapsed; think_max = max(think_max, elapsed)
             logging.info(f"[+] Plan: {len(planned)} coup(s) en {elapsed:.3f}s "
                          f"| Combo={current_combo} MSLC={mslc}")
 
@@ -474,6 +540,12 @@ def main():
                     game_over_notified = True
                     break
 
+            # Un tour réel = une ligne JSON (grille, pièces vues, plan, lignes effacées)
+            turn_rec = {"turn": turn, "grid": ["".join(str(int(v)) for v in row) for row in grid],
+                        "pieces": [get_trimmed_shape_form(s) for s in shapes],
+                        "combo": current_combo, "mslc": mslc, "think_s": round(elapsed, 3),
+                        "score": real_score, "best": real_best, "score_est": score_est,
+                        "plan": [[int(i), int(r), int(c)] for i, r, c, _ in planned], "cleared": []}
             sim_grid = [row[:] for row in grid]
             turn_had_clears = False; turn_had_all_clear = False
             mslc_sim = mslc
@@ -490,19 +562,28 @@ def main():
                 execute_move(client, shape_idx, row, col, form, shape_centers)
 
                 sim_grid, cleared = simulate_local_placement(sim_grid, form, row, col)
+                turn_rec["cleared"].append(cleared)
 
-                mslc_sim += 1
+                mslc_sim += 1; moves += 1
+                score_est += int(np.sum(np.array(form) > 0))
+                hud_msg = None
                 if cleared > 0:
-                    mslc_sim = 0; turn_had_clears = True
+                    mslc_sim = 0; turn_had_clears = True; clear_moves += 1
                     current_combo += cleared
                     total_clearings += cleared
                     if current_combo > max_combo:
                         max_combo = current_combo
+                    pts = clear_points(cleared, current_combo)
+                    score_est += pts
+                    hud_msg = f"+{cleared} LIGNE{'S' if cleared > 1 else ''}"
                     logging.info(f"  [OK] {cleared} ligne(s) -> Combo={current_combo}")
                 else:
                     if mslc_sim >= ANDROID_COMBO_WINDOW and current_combo > 0:
                         logging.info(f"  [X] Combo {current_combo} brise (MSLC={mslc_sim})")
-                        current_combo = 0
+                        hud_msg = f"COMBO {current_combo} PERDU"
+                        current_combo = 0; combos_broken += 1
+                if use_pygame:
+                    update_hud(env, shown_score(), current_combo, hud_msg)
 
                 is_all_clear = all(cell == 0 for r in sim_grid for cell in r)
                 if is_all_clear:
@@ -525,11 +606,19 @@ def main():
             mslc = mslc_sim
             if mslc >= ANDROID_COMBO_WINDOW and current_combo > 0:
                 logging.info(f"  [X] Combo {current_combo} brise en fin de tour (MSLC={mslc})")
-                current_combo = 0
+                if use_pygame:
+                    update_hud(env, shown_score(), 0, f"COMBO {current_combo} PERDU")
+                current_combo = 0; combos_broken += 1
 
             last_had_clears = turn_had_clears; last_had_all_clear = turn_had_all_clear
             persisted_grid = np.array(sim_grid, dtype=np.int8)
-            logging.info(f"[=] Fin tour {turn} | Combo={current_combo} | MSLC={mslc}")
+            logging.info(f"[=] Fin tour {turn} | Combo={current_combo} | MSLC={mslc} "
+                         f"| Score lu={real_score} est={score_est}")
+            if use_pygame:
+                refresh_panel()
+            if ENABLE_LOGGING:
+                with open(TURNS_FILE_PATH, "a", encoding="utf-8") as f:
+                    f.write(json.dumps(turn_rec) + "\n")
 
             notify_periodic_stats(turn, max_combo, current_combo, total_clearings, mslc,
                                    time.perf_counter() - session_start, _encode_jpg(screenshot))
@@ -548,6 +637,8 @@ def main():
         logging.info(f"  Tours     : {turn}")
         logging.info(f"  Combo max : {max_combo}")
         logging.info(f"  Clearings : {total_clearings}")
+        logging.info(f"  Score lu  : {real_score} | record lu : {real_best}")
+        logging.info(f"  Score est.: {score_est:,} (bareme du simulateur, pour le recaler)")
         logging.info("=" * 60)
         if not game_over_notified and turn > 0:
             notify_game_over(turn, max_combo, total_clearings, elapsed_total, _encode_jpg(screenshot))

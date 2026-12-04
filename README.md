@@ -11,7 +11,9 @@ An AI autopilot that plays **Block Blast** autonomously on your Android phone vi
 - **Grid validation** — detects vision drift between turns and re-captures automatically
 - **Auto-revive handling** — detects and clicks through the revive screen automatically
 - **Skin detection** — resets to the default theme if an alternate skin is detected
-- **Pygame live visualization** — mirrors the game state with move preview in real-time
+- **Pygame live visualization** — mirrors the game state with move preview in real-time, plus a stats panel (score, record, points/min, combo, clear rate, thinking time…) and charts (score, combo, points per turn)
+- **Score read from the screen** — score and best score are read from the phone (digit templates, OpenCV)
+- **Real-game data** — every session writes `logs/session_*.log` and `logs/turns_*.jsonl` (one JSON line per turn: grid, pieces, moves, lines, score) for analysis and training
 - **Discord / Telegram notifications** — optional, with screenshots attached (see `.env` below)
 - **CLI arguments** — skip the interactive menu, disable Pygame, adjust timing presets
 - **Session stats** — printed at shutdown and sent as a notification summary
@@ -209,6 +211,10 @@ BlockBlast-AI-Autopilot/
 │   ├── vision.py                       # OpenCV screen capture & grid/piece extraction
 │   ├── planner.py                      # DFS + beam search planning engine
 │   ├── control.py                      # scrcpy touch control (drag, tap, revive)
+│   ├── scrcpy_client.py                # Minimal scrcpy client (video + touch), Android 14+ compatible
+│   ├── scrcpy-server                   # Official scrcpy server v4.1 (Apache 2.0), pushed to the phone
+│   ├── score_reader.py                 # Reads score / best score from the screen
+│   ├── digits.npz                      # Digit templates for score_reader
 │   └── notifier.py                     # Optional Discord/Telegram notifications
 ├── agents/
 │   ├── grandmaster_agent.py            # Recommended agent (Grand Maître)
@@ -230,7 +236,10 @@ BlockBlast-AI-Autopilot/
 │   └── calibrate_drag.py               # Test drag gestures
 ├── tools/
 │   ├── benchmark.py                    # Offline games: compare agents (no phone needed)
-│   └── tune.py                         # Tune Grand Maître weights by simulation
+│   ├── tune.py                         # Tune Grand Maître weights by simulation
+│   └── build_digit_templates.py        # Rebuild digits.npz from annotated screenshots
+├── docs/AGENT_RESEARCH.md              # Research notes, measurements and training plan
+├── logs/                               # Per-session logs + JSONL of real turns (gitignored)
 └── tests/                              # Offline tests (python -m pytest tests)
 ```
 
@@ -249,6 +258,9 @@ BlockBlast-AI-Autopilot/
 
 **Revive screen not dismissed**
 - Adjust `REVIVE_PX1_X/Y` and `REVIVE_CLICK_X/Y` in `config.py`
+
+**Score shows "(estime)" instead of "(lu)"**
+- The score could not be read (other screen, new font). Take screenshots with `adb exec-out screencap -p > cap.png` and run `python tools/build_digit_templates.py cap.png:<score>:<best> ...`
 
 **Antivirus flags `notifier.py`**
 - This is a false positive: the file sends HTTP notifications using only stdlib, with no screen capture of its own. Add the project folder to your AV exclusions.
