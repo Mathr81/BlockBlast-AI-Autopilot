@@ -5,6 +5,7 @@ Aucune dépendance aux modules vision/planner.
 import math
 import time
 import numpy as np
+from autopilot.scrcpy_client import ACTION_DOWN, ACTION_MOVE, ACTION_UP
 from autopilot.config import (
     DRAG_GAIN_X, DRAG_GAIN_Y, BASE_VERTICAL_OFFSET,
     GRID_X, GRID_Y, GRID_W, GRID_H,
@@ -29,11 +30,10 @@ def _scale(client, x, y):
 
 def send_tap(client, x, y):
     """Tap simple (ACTION_DOWN + ACTION_UP)."""
-    import scrcpy
     sx, sy = _scale(client, x, y)
-    client.control.touch(sx, sy, scrcpy.ACTION_DOWN)
+    client.control.touch(sx, sy, ACTION_DOWN)
     time.sleep(0.08)
-    client.control.touch(sx, sy, scrcpy.ACTION_UP)
+    client.control.touch(sx, sy, ACTION_UP)
 
 
 def send_drag(client, x1, y1, x2, y2):
@@ -41,7 +41,6 @@ def send_drag(client, x1, y1, x2, y2):
     Glissement fluide avec trajectoire de Bézier cubique + légère courbure aléatoire.
     Simule un geste humain à ~120 Hz.
     """
-    import scrcpy
     sx1, sy1 = _scale(client, x1, y1)
     sx2, sy2 = _scale(client, x2, y2)
     dx, dy = sx2 - sx1, sy2 - sy1
@@ -52,7 +51,7 @@ def send_drag(client, x1, y1, x2, y2):
     else:
         px = py = arc = 0
 
-    client.control.touch(sx1, sy1, scrcpy.ACTION_DOWN)
+    client.control.touch(sx1, sy1, ACTION_DOWN)
     time.sleep(0.08)
     t0, dur = time.perf_counter(), 0.28
     while True:
@@ -64,11 +63,11 @@ def send_drag(client, x1, y1, x2, y2):
         client.control.touch(
             int(round(sx1 + dx*r + px*a + np.random.uniform(-0.5, 0.5))),
             int(round(sy1 + dy*r + py*a + np.random.uniform(-0.5, 0.5))),
-            scrcpy.ACTION_MOVE)
+            ACTION_MOVE)
         time.sleep(0.006)
-    client.control.touch(sx2, sy2, scrcpy.ACTION_MOVE)
+    client.control.touch(sx2, sy2, ACTION_MOVE)
     time.sleep(0.18)
-    client.control.touch(sx2, sy2, scrcpy.ACTION_UP)
+    client.control.touch(sx2, sy2, ACTION_UP)
 
 
 def get_grid_screen_coords(row, col, shape_rows, shape_cols):

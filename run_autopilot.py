@@ -276,7 +276,7 @@ def main():
 
     logging.info("[*] Connexion ADB / Scrcpy...")
     from adbutils import adb
-    import scrcpy
+    from autopilot.scrcpy_client import Client as ScrcpyClient
     devices = adb.device_list()
     if not devices:
         import subprocess
@@ -290,8 +290,11 @@ def main():
             logging.error("    → Verifiez le cable USB et que le debogage USB est active.")
         return
 
-    client = scrcpy.Client(device=devices[0], max_fps=30)
-    client.start(threaded=True)
+    client = ScrcpyClient(devices[0], max_fps=30)
+    try:
+        client.start(threaded=True)
+    except ConnectionError as e:
+        logging.error(f"[!] Serveur scrcpy : {e}"); client.stop(); return
     retries = 30
     while client.last_frame is None and retries > 0:
         time.sleep(0.1); retries -= 1

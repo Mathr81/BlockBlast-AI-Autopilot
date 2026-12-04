@@ -34,7 +34,6 @@ python -m venv .venv
 # source .venv/bin/activate   # macOS/Linux
 
 pip install -r requirements.txt
-pip install --no-deps scrcpy-client   # its pinned deps (av<10, adbutils<2) no longer install
 ```
 
 Run the offline tests (no phone needed):
