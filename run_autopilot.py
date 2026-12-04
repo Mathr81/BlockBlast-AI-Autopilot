@@ -475,6 +475,7 @@ def main():
         }
     consecutive_detection_failures = 0
     skin_reset_done = False
+    hand_left = False  # le dernier plan n'a pas pu poser toute la main : fin de partie probable
     game_over_notified = False
     stop_reason = "arret manuel"
     screenshot = None
@@ -522,7 +523,7 @@ def main():
                     notify_revive_detected(turn, _encode_jpg(cv2.resize(_raw, (1084, 2412))) if _raw is not None else None)
                     continue
 
-            shapes = shape_centers = None; ok = False
+            shapes = shape_centers = None; ok = False; game_ended = False
 
             for _ in range(MAX_DETECTION_RETRIES):
                 raw = client.last_frame
@@ -537,6 +538,10 @@ def main():
                     current_combo = 0; mslc = 0; break
 
                 if check_skin(screenshot):
+                    # Une pièce ne rentrait plus et aucun Revive (qui remet persisted_grid à None) :
+                    # ce fond est l'écran « Best Score / Game Over », pas un skin -> aucun clic
+                    if hand_left and persisted_grid is not None:
+                        game_ended = True; break
                     if skin_reset_done:  # déjà tenté : écran inconnu (fin de partie, pub...) -> pas de clics à l'aveugle
                         logging.warning("[!] Ecran inattendu (fond different) : pause. Reprenez avec ESPACE/P.")
                         notify_ad_detected(turn, _encode_jpg(screenshot))
@@ -552,6 +557,13 @@ def main():
                     time.sleep(DETECTION_RETRY_DELAY); continue
                 ok = True; break
 
+            if game_ended:
+                logging.error("[-] Defaite : ecran de fin de partie.")
+                notify_game_over(session_stats(), _encode_jpg(screenshot))
+                game_over_notified = True
+                if os.path.isfile(RESUME_PATH):
+                    os.remove(RESUME_PATH)  # plus rien à reprendre
+                break
             if is_paused: continue
             if not ok:
                 consecutive_detection_failures += 1
@@ -770,6 +782,7 @@ def main():
 
             last_had_clears = turn_had_clears; last_had_all_clear = turn_had_all_clear
             persisted_grid = np.array(sim_grid, dtype=np.int8)
+            hand_left = len(planned) < sum(p is not None for p in turn_rec["pieces"])
             logging.info(f"[=] Fin tour {turn} | Combo={current_combo} | MSLC={mslc} "
                          f"| Score lu={real_score} est={score_est}")
             if use_pygame:

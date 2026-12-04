@@ -279,6 +279,11 @@ Rafales de captures `screencap` (lecture seule) recoupées avec les journaux :
 - **Relancer le bot en pleine partie** : ne jamais le couper pendant un geste. Après un arrêt en plein
   glissement, la pièce restée « en l'air » s'affiche comme posée et la sauvegarde est faussée.
   Couper juste après la ligne `Fin tour` (le bot attend alors >= 1,15 s), ou mettre en pause (P).
+- **Fin de partie du 5/12 (10 921 050, record)** : au tour 564, une pièce ne rentrait plus (plan de
+  2 coups sur 3). Le jeu n'a proposé **aucun Revive** et est passé directement à un écran violet
+  « Best Score! » + score + bouton lecture. L'ancien code l'a pris pour un skin (1 série de clics
+  dans les réglages, sans effet ici). Désormais : fond inattendu juste après un plan incomplet
+  = fin de partie (notification de fin, sauvegarde supprimée, aucun clic).
 - **Faux Revive** : l'animation du All Clear allumait les 2 pixels verts du bouton Revive. Le test
   exige maintenant qu'au moins une pièce du jeu ne rentre plus (`vision.game_over_possible`).
 - Attention au disque : des rafales de PNG plein écran ont rempli C: et arrêté une partie. Garder des
