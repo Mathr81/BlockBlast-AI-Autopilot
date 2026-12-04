@@ -50,7 +50,8 @@ def _to5x5(form):
     return s
 
 
-def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMBO_WINDOW):
+def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMBO_WINDOW,
+              hand_break=False):
     """Joue une partie ; vérifie chaque coup avec les règles (indépendamment de l'agent)."""
     rng = random.Random(seed)
     agent, name = make_agent(agent_key, weights)
@@ -67,6 +68,7 @@ def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMB
         if len(plan) < 3:
             break  # au moins une pièce ne rentre pas : partie perdue
         used = set()
+        hand_cleared = False
         for idx, r, c, form in plan:
             assert idx not in used and [list(x) for x in form] == trio[idx].form, "coup invalide"
             used.add(idx)
@@ -77,6 +79,7 @@ def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMB
             mslc += 1
             if cleared:
                 mslc = 0
+                hand_cleared = True
                 combo += cleared
                 points += clear_points(cleared, combo)
                 lines += cleared
@@ -84,6 +87,8 @@ def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMB
                 max_combo = max(max_combo, combo)
             elif combo and mslc >= true_window:
                 combo = 0
+        if hand_break and combo and not hand_cleared:
+            combo = 0  # règle observée parfois sur le téléphone : main entière sans effacer
         turns += 1
     return dict(turns=turns, died=turns < max_turns, lines=lines, max_combo=max_combo, points=points,
                 clear_rate=clear_moves / max(1, 3 * turns), plan_time=plan_time / max(1, turns))
@@ -94,9 +99,9 @@ def _job(a):
 
 
 def run(agent_key, games, max_turns, seed0=1000, weights=None, procs=None,
-        true_window=ANDROID_COMBO_WINDOW):
+        true_window=ANDROID_COMBO_WINDOW, hand_break=False):
     with Pool(procs or os.cpu_count()) as pool:
-        return pool.map(_job, [(agent_key, seed0 + i, max_turns, weights, true_window)
+        return pool.map(_job, [(agent_key, seed0 + i, max_turns, weights, true_window, hand_break)
                                for i in range(games)])
 
 
@@ -122,11 +127,13 @@ if __name__ == "__main__":
                     help='poids Grand Maitre a surcharger, ex: \'{"miss": 200}\'')
     ap.add_argument("--true-window", type=int, default=ANDROID_COMBO_WINDOW,
                     help="règle du jeu simulé : poses sans effacer qui cassent le combo")
+    ap.add_argument("--hand-break", action="store_true",
+                    help="règle du jeu simulé : une main entière sans effacer casse aussi le combo")
     ap.add_argument("--procs", type=int, default=None,
                     help="processus en parallèle (défaut : nb de cœurs ; baisser si peu de RAM)")
     args = ap.parse_args()
     for key in args.agent:
         t0 = time.time()
         summarize(key, run(key, args.games, args.max_turns, args.seed, args.weights,
-                           procs=args.procs, true_window=args.true_window))
+                           procs=args.procs, true_window=args.true_window, hand_break=args.hand_break))
         print(f"   ({time.time() - t0:.0f}s)")

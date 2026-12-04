@@ -465,6 +465,7 @@ def main():
             "Points par tour": (hist["gain"], (60, 170, 90)),
         }
     consecutive_detection_failures = 0
+    skin_reset_done = False
     game_over_notified = False
     stop_reason = "arret manuel"
     screenshot = None
@@ -525,8 +526,12 @@ def main():
                     current_combo = 0; mslc = 0; break
 
                 if check_skin(screenshot):
-                    logging.info("[!] Skin alternatif -> reset.")
-                    reset_skin(client)
+                    if skin_reset_done:  # déjà tenté : écran inconnu (fin de partie, pub...) -> pas de clics à l'aveugle
+                        logging.warning("[!] Ecran inattendu (fond different) : pause. Reprenez avec ESPACE/P.")
+                        notify_ad_detected(turn, _encode_jpg(screenshot))
+                        is_paused = True; break
+                    logging.info("[!] Skin alternatif -> reset (une seule tentative).")
+                    reset_skin(client); skin_reset_done = True
                     raw = client.last_frame
                     if raw is not None:
                         screenshot = cv2.resize(raw, (1084, 2412))
@@ -544,7 +549,7 @@ def main():
                     notify_ad_detected(turn, _encode_jpg(screenshot))
                     consecutive_detection_failures = 0
                 logging.info("[*] Attente distribution valide..."); time.sleep(0.5); continue
-            consecutive_detection_failures = 0
+            consecutive_detection_failures = 0; skin_reset_done = False
 
             s_read, b_read = read_scores(screenshot)
             # le score ne baisse jamais en cours de partie : une baisse = mauvaise lecture,
@@ -717,6 +722,10 @@ def main():
                     else:             time.sleep(SHORT_INTER_MOVE_DELAY)
 
             mslc = mslc_sim
+            if current_combo > 0 and len(planned) == 3 and not any(turn_rec["cleared"]):
+                # le vrai jeu a parfois cassé le combo ici (tour 588 du 4/12), parfois non
+                logging.info(f"  [?] Main entiere sans effacer avec combo {current_combo} : "
+                             "le jeu a peut-etre casse le combo.")
             if mslc >= ANDROID_COMBO_WINDOW and current_combo > 0:
                 logging.info(f"  [X] Combo {current_combo} brise en fin de tour (MSLC={mslc})")
                 if use_pygame:

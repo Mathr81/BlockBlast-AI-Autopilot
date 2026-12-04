@@ -30,6 +30,10 @@ WEIGHTS = {
     "combo_break_lvl": 1.03,  # combo perdu (x min(combo, COMBO_CAP))
     "mslc_end":      1.73,    # combo actif : par pose sans effacer en fin de tour
     "mslc_end_lvl":  0.13,   # idem x min(combo, COMBO_CAP)
+    # Main entière (3 pièces) sans effacer avec un combo actif = traitée comme un combo perdu
+    # (x ce poids). Le vrai jeu l'a cassé ainsi au tour 588 du 4/12, mais pas aux tours 473
+    # et 554 : règle exacte inconnue, voir docs/AGENT_RESEARCH.md.
+    "hand_break":    1.0,
     # Évaluation de la grille finale
     "filled":        2.61,   # par case occupée
     "iso":           0.14,    # case vide isolée (seule une 1x1 y entre)
@@ -300,10 +304,13 @@ def search_turn(g0, pieces, combo, mslc, W=WEIGHTS, beam=BEAM, top=TOP_LEAVES):
         return search_turn(g0, pieces, combo, mslc, W, beam=0, top=top)
 
     w_ms, w_msl = W["mslc_end"], W["mslc_end_lvl"]
+    w_hand = W.get("hand_break", 0.0)
     scored = []
     for (g, _, ms, cb), (R, path) in level.items():
         if cb:
             R -= ms * (w_ms + w_msl * min(cb, cap))
+            if ms == mslc + n:  # aucune pièce de la main n'a effacé
+                R -= w_hand * (w_br + w_brl * min(cb, cap))
         scored.append((R + quick_eval(g, W), R, path, g, cb, ms))
     scored.sort(key=lambda x: x[0], reverse=True)
     leaves = [(R + full_eval(g, W), R, path, g, cb, ms) for _, R, path, g, cb, ms in scored[:top]]

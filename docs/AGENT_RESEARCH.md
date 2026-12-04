@@ -224,9 +224,43 @@ mauvais simulateur optimise la mauvaise chose.
 - Captures d'écran sans déranger une partie en cours : `adb exec-out screencap -p` (lecture seule).
   Ne pas lancer un 2e serveur scrcpy ni envoyer de toucher pendant une partie.
 
+## 8 bis. Combo : ce que l'écran a montré (4/12, 18:13-18:22)
+
+Rafales de captures `screencap` (lecture seule) recoupées avec les journaux :
+- **Le combo du jeu compte les lignes**, comme notre modèle : 203 → 206 sur un effacement de 3 lignes,
+  27 → 29 sur 2 lignes. Le popup « Combo N » apparaît ~0,3 à 1,2 s après la pose qui efface.
+- **Gain d'un effacement ≈ 80 × lignes × combo du jeu** : +2424 (1 ligne, combo 31 ; 78 × 31),
+  +2580 (combo 33), +6566 (2 lignes, combo 41 ; 2 × 80 × 41). `clear_points` est donc juste ;
+  l'écart de 0,81 mesuré avant venait de notre compteur de combo trop haut.
+- **Vision + simulation parfaites** : sur 634 tours, la grille simulée après nos coups est identique
+  à la grille lue au tour suivant (0 écart). Aucun effacement n'est raté ou inventé.
+- **Notre compteur dérive** : +32 au-dessus du jeu à 18:13, +36 à 18:21. Le jeu casse donc parfois
+  le combo là où « 4 poses sans effacer » ne le prévoit pas.
+  - « 3 poses » est exclu (tour 508 : 3 poses sans effacer à cheval sur 2 mains, combo conservé).
+  - Ajustement du score cumulé lu à l'écran (tours 479-634) : la règle 4 poses seule laisse une
+    erreur RMS de 62 k points ; en ajoutant les mains entières sans effacer des tours 570 et 588, 25 k.
+    Mais les mains 473 et 554 (même forme : main sans effacer, effacement dès la 1re pièce suivante)
+    n'ont **pas** cassé. Règle exacte inconnue (combo élevé protégé ? autre chose ?).
+- **Parade appliquée** : poids `hand_break = 1.0` dans l'agent (une main entière sans effacer avec un
+  combo actif est traitée comme un combo perdu). Simulation, 96 parties, 300 tours, agent rapide :
+
+  | Jeu simulé | Agent sans prudence | Agent prudent |
+  |---|---|---|
+  | règle 4 poses | 0,90 M moy. / 0,27 M méd. | 0,96 M / 0,30 M |
+  | 4 poses + main entière (`--hand-break`) | 0,45 M / 0,26 M | 0,65 M / 0,31 M |
+
+  Gagnant dans les deux mondes. Chaque main sans effacer est signalée `[?]` dans le journal.
+- **Lecture du popup « Combo N »** : prototype testé, pas encore branché. Le mot « Combo » (blanc-bleu,
+  B > R) se repère bien ; les chiffres jaunes se collent aux blocs dorés quand le popup passe dessus.
+  6 bons sur 11 en validation croisée avec seulement 11 exemples : il faut beaucoup plus d'exemples.
+  Idée : les étiqueter automatiquement avec le combo déduit du score (gain ÷ 80 ÷ lignes), puis ne
+  recaler notre compteur que sur deux lectures concordantes.
+- Attention au disque : des rafales de PNG plein écran ont rempli C: et arrêté une partie. Garder des
+  découpes JPEG.
+
 ## 9. Questions ouvertes pour l'utilisateur
 
-1. Le « combo » affiché par le jeu correspond-il à notre compteur (logué) ? Une capture d'écran pendant
-   un effacement (le jeu affiche « combo N ») suffit à comparer.
+1. Règle exacte de perte du combo (§ 8 bis) : l'utilisateur a-t-il déjà vu un combo survivre à une
+   main entière sans effacer, ou casser après seulement 3 poses ?
 2. Le « combo 8 » après « combo 4 » + 2 lignes : y a-t-il eu d'autres effacements entre les deux ?
 3. Le jeu propose-t-il parfois un triplet impossible à placer ? (si jamais : la distribution est aidée)
