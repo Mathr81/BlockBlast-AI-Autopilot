@@ -53,6 +53,19 @@ def is_valid_block_blast_shape(form_list):
     return bool(form_list) and tuple(tuple(r) for r in form_list) in VALID_SHAPES_TUPLES
 
 
+def fits_anywhere(grid, form):
+    """La forme peut-elle être posée quelque part sur la grille 8x8 ?"""
+    h, w = len(form), len(form[0])
+    return any(all(not (form[i][j] and grid[r+i][c+j]) for i in range(h) for j in range(w))
+               for r in range(9-h) for c in range(9-w))
+
+
+def game_over_possible(grid):
+    """Faux si toutes les pièces du jeu rentrent : l'écran Revive ne peut pas
+    s'afficher (ex. animation du All Clear prise pour le bouton vert)."""
+    return grid is None or not all(fits_anywhere(grid, s) for s in VALID_SHAPES_TUPLES)
+
+
 def extract_grid(grid_img, threshold=GRID_BRIGHTNESS_THRESHOLD):
     """Analyse de la grille 8x8 par luminosité."""
     h, w, _ = grid_img.shape

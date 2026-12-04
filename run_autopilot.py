@@ -43,7 +43,7 @@ from autopilot.config import (
 )
 from autopilot.vision import (
     capture_and_extract, shapes_are_valid,
-    get_trimmed_shape_form, extract_grid,
+    get_trimmed_shape_form, extract_grid, fits_anywhere, game_over_possible,
 )
 from autopilot.planner import clear_points, plan_entire_turn_sequence, simulate_local_placement
 from autopilot.score_reader import read_scores
@@ -288,10 +288,7 @@ def log_defeat(grid, shapes, active_shapes):
     lines = ["\n" + "="*50 + " GAME OVER " + "="*50, gs]
     all_blocked = True
     for si, form in active_shapes:
-        h, w = len(form), len(form[0])
-        fits = any(all(not (form[i][j] and grid[r+i][c+j])
-                       for i in range(h) for j in range(w))
-                   for r in range(8-h+1) for c in range(8-w+1))
+        fits = fits_anywhere(grid, form)
         if fits: all_blocked = False
         lines.append(f"  Slot {si+1}: {'BLOQUEE' if not fits else 'Inserable seule'}")
     lines.append("[Conclusion] " + (
@@ -303,7 +300,7 @@ def log_revive_pause():
     logging.info("[PAUSE] PUB REVIVE. Fermez-la puis ESPACE/P (ou ENTREE avec --no-pygame).")
     logging.info("="*80 + "\n")
 
-def smart_sleep(client, delay, agent_name, use_pygame=True):
+def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None):
     """Attend en surveillant Revive et les touches Pygame."""
     start = time.perf_counter()
     while time.perf_counter() - start < delay:
@@ -316,7 +313,7 @@ def smart_sleep(client, delay, agent_name, use_pygame=True):
         raw = client.last_frame
         if raw is not None:
             sc = cv2.resize(raw, (1084, 2412))
-            if check_revive(sc):
+            if check_revive(sc) and game_over_possible(grid):
                 logging.info("[REVIVE] Detecte pendant l'attente !")
                 handle_revive(client); log_revive_pause(); return "REVIVED"
         time.sleep(0.15)
@@ -502,7 +499,7 @@ def main():
                 delay = (ANIMATION_DELAY_ALL_CLEAR if last_had_all_clear
                          else ANIMATION_DELAY_CLEARED if last_had_clears
                          else ANIMATION_DELAY_NORMAL)
-                res = smart_sleep(client, delay, agent_name, use_pygame)
+                res = smart_sleep(client, delay, agent_name, use_pygame, persisted_grid)
                 if res == "PAUSED": is_paused = True; continue
                 elif res == "REVIVED":
                     is_paused = True; env.reset(); persisted_grid = None
@@ -518,7 +515,7 @@ def main():
                 if raw is None: time.sleep(DETECTION_RETRY_DELAY); continue
                 screenshot = cv2.resize(raw, (1084, 2412))
 
-                if check_revive(screenshot):
+                if check_revive(screenshot) and game_over_possible(persisted_grid):
                     logging.info("[REVIVE] Detecte !")
                     notify_revive_detected(turn, _encode_jpg(screenshot))
                     handle_revive(client); is_paused = True; log_revive_pause()
@@ -617,7 +614,7 @@ def main():
                 logging.warning("[!] Aucun coup — recuperation...")
                 rev_pau = False
                 for _ in range(3):
-                    res = smart_sleep(client, 1.2, agent_name, use_pygame)
+                    res = smart_sleep(client, 1.2, agent_name, use_pygame, grid)
                     if res in ("REVIVED", "PAUSED"):
                         is_paused = True
                         if res == "REVIVED":
