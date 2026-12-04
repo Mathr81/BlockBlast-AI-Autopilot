@@ -145,7 +145,7 @@ Champs ajoutés ensuite : `score` et `best` (lus à l'écran en début de tour, 
 
 `grid` = grille vue par la caméra en début de tour, `pieces` = formes vues dans les 3 emplacements,
 `plan` = `[emplacement, ligne, colonne]` dans l'ordre joué, `cleared` = lignes effacées par chaque pose
-(simulées). La session du 4/12 (218+ tours) est dans `blockblast_autopilot.log` (ancien format texte,
+(simulées). Reprise de partie : `logs/resume.json` (réécrit après chaque pose, `--resume`). La session du 4/12 (456+ tours) est dans `blockblast_autopilot.log` (ancien format texte,
 la grille et les pièces y sont aussi, dessinées en `■`/`·`).
 
 ## 6. Sources web consultées (aucune n'est officielle)

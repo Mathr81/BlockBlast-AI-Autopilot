@@ -16,8 +16,10 @@ Structure du projet :
         master_tactician_agent.py  ← Agent principal (heuristiques, évaluation)
 """
 import argparse
+import glob
 import json
 import os
+import re
 import sys
 import time
 import cv2
@@ -51,14 +53,52 @@ from autopilot.control import (
 )
 from blockblast_game.game_env import BlockGameEnv
 from autopilot.notifier import (
-    notify_session_start, notify_game_over,
-    notify_all_clear, notify_periodic_stats,
+    notify_session_start, notify_game_over, notify_session_stopped,
+    notify_all_clear, notify_periodic_stats, notify_new_record, notify_combo_broken,
     notify_ad_detected, notify_revive_detected,
 )
 
 RUN_ID = time.strftime("%Y%m%d_%H%M%S")
 LOG_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"session_{RUN_ID}.log")
 TURNS_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"turns_{RUN_ID}.jsonl")
+RESUME_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, "resume.json")
+OLD_LOG_PATH = os.path.join(SCRIPT_DIR, "blockblast_autopilot.log")  # journal d'avant logs/
+
+
+def load_resume_state():
+    """(état, source) de la partie à reprendre, ou (None, raison).
+
+    resume.json (écrit après chaque pose) en priorité ; sinon combo / MSLC / compteurs
+    reconstruits depuis le journal texte le plus récent (sessions d'avant --resume).
+    """
+    if os.path.isfile(RESUME_PATH):
+        with open(RESUME_PATH, encoding="utf-8") as f:
+            return json.load(f), "resume.json"
+    logs = [p for p in glob.glob(os.path.join(SCRIPT_DIR, LOG_DIR, "session_*.log")) + [OLD_LOG_PATH]
+            if os.path.isfile(p)]
+    if not logs:
+        return None, "aucune sauvegarde ni journal"
+    path = max(logs, key=os.path.getmtime)
+    st = {"turn": 0, "max_combo": 0, "total_clearings": 0, "combos_broken": 0}
+    over = False
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            m = re.search(r"Fin tour (\d+) \| Combo=(\d+) \| MSLC=(\d+)", line)
+            if m:
+                st["turn"], st["current_combo"], st["mslc"] = map(int, m.groups()); over = False
+            m = re.search(r"\[OK\] (\d+) ligne\(s\) -> Combo=(\d+)", line)
+            if m:
+                st["total_clearings"] += int(m[1]); st["max_combo"] = max(st["max_combo"], int(m[2]))
+            if "[X] Combo" in line:
+                st["combos_broken"] += 1
+            if "[-] Defaite" in line:
+                over = True
+    name = os.path.basename(path)
+    if over:
+        return None, f"la partie de {name} est terminee"
+    if not st["turn"]:
+        return None, f"aucun tour termine dans {name}"
+    return st, name
 
 
 def _encode_jpg(frame) -> bytes | None:
@@ -96,6 +136,8 @@ def parse_args():
                    help="Desactiver la fenetre Pygame")
     p.add_argument("--speed", choices=["fast", "normal", "slow"], default=None,
                    help="Preset timing : fast=animations reduites, slow=securise")
+    p.add_argument("--resume", action="store_true",
+                   help="Reprendre la partie sauvegardee (combo, MSLC, stats, graphiques)")
     return p.parse_args()
 
 
@@ -113,7 +155,7 @@ def _apply_speed(speed: str) -> None:
 
 
 # ── Logger ───────────────────────────────────────────────────────────
-def setup_logger():
+def setup_logger(append=False):
     logger = logging.getLogger()
     logger.setLevel(logging.INFO)
     logger.handlers = []
@@ -121,7 +163,7 @@ def setup_logger():
                              datefmt='%Y-%m-%d %H:%M:%S')
     if ENABLE_LOGGING:
         os.makedirs(os.path.dirname(LOG_FILE_PATH), exist_ok=True)
-        fh = logging.FileHandler(LOG_FILE_PATH, mode='w', encoding='utf-8')
+        fh = logging.FileHandler(LOG_FILE_PATH, mode='a' if append else 'w', encoding='utf-8')
         fh.setFormatter(fmt); logger.addHandler(fh)
     ch = logging.StreamHandler(sys.stdout)
     ch.setFormatter(logging.Formatter('%(message)s')); logger.addHandler(ch)
@@ -283,8 +325,19 @@ def smart_sleep(client, delay, agent_name, use_pygame=True):
 
 # ── MAIN ─────────────────────────────────────────────────────────────
 def main():
+    global RUN_ID, LOG_FILE_PATH, TURNS_FILE_PATH
     args = parse_args()
-    setup_logger()
+    resume, resume_src = load_resume_state() if args.resume else (None, None)
+    if resume and resume.get("run_id"):  # même partie -> on continue les mêmes journaux
+        RUN_ID = resume["run_id"]
+        LOG_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"session_{RUN_ID}.log")
+        TURNS_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"turns_{RUN_ID}.jsonl")
+    setup_logger(append=bool(resume))
+    if args.resume and not resume:
+        logging.warning(f"[!] Rien a reprendre ({resume_src}) : nouvelle partie.")
+    elif not args.resume and os.path.isfile(RESUME_PATH):
+        logging.info("[i] Une partie sauvegardee existe : --resume pour la reprendre "
+                     "(sinon elle sera remplacee).")
 
     if args.speed:
         _apply_speed(args.speed)
@@ -321,7 +374,8 @@ def main():
 
     logging.info(f"[+] {client.device_name} {client.resolution} | Agent: {agent_name}")
     logging.info("  R = Re-scan | ESPACE/P = Pause\n")
-    notify_session_start(agent_name)
+    notify_session_start(agent_name, f"tour {resume['turn']}, combo {resume.get('current_combo', 0)}"
+                                     if resume else None)
 
     if use_pygame:
         env = BlockGameEnv(render_mode="human")
@@ -340,29 +394,67 @@ def main():
     score_est = 0       # barème du simulateur (clear_points), gardé pour le recaler sur le vrai
     real_score = real_best = None   # lus à l'écran (autopilot/score_reader.py)
     hist = {"score": [], "combo": [], "gain": []}
-    moves = clear_moves = combos_broken = 0; think_total = think_max = 0.0
+    moves = clear_moves = combos_broken = think_n = 0; think_total = think_max = 0.0
+    best_before = None; record_notified = False  # record au début de la partie (notif « record »)
+    if resume:
+        g = resume.get
+        turn, current_combo, mslc = g("turn", 0), g("current_combo", 0), g("mslc", 0)
+        max_combo, total_clearings, combos_broken = g("max_combo", 0), g("total_clearings", 0), g("combos_broken", 0)
+        score_est, real_score, real_best = g("score_est", 0), g("real_score"), g("real_best")
+        best_before, record_notified = g("best_before"), g("record_notified", False)
+        moves, clear_moves = g("moves", 0), g("clear_moves", 0)
+        think_total, think_n, think_max = g("think_total", 0.0), g("think_n", 0), g("think_max", 0.0)
+        hist = g("hist") or hist
+        session_start -= g("elapsed", 0)  # la durée de la partie continue
+        logging.info(f"[REPRISE] {resume_src} : tour {turn}, combo {current_combo}, MSLC {mslc}")
 
     def shown_score():
         return real_score if real_score is not None else score_est
 
+    def session_stats():
+        """Chiffres clés de la partie (panneau Pygame + notifications)."""
+        el = time.perf_counter() - session_start
+        score = shown_score()
+        gained = score - (hist["score"][0] if hist["score"] else 0)
+        return dict(turn=turn, elapsed=el, score=score, score_read=real_score is not None,
+                    best=real_best, gained=gained, ppm=int(gained / max(el / 60, 1e-9)),
+                    combo=current_combo, max_combo=max_combo, broken=combos_broken,
+                    lines=total_clearings, clear_rate=100 * clear_moves / max(1, moves),
+                    think_avg=think_total / max(1, think_n), think_max=think_max,
+                    filled=int(np.sum(persisted_grid)) if persisted_grid is not None else 0)
+
+    def save_state(mslc_now):
+        """De quoi reprendre la partie avec --resume ; réécrit après chaque pose."""
+        st = dict(run_id=RUN_ID, saved_at=time.strftime("%Y-%m-%d %H:%M:%S"), turn=turn,
+                  current_combo=current_combo, mslc=mslc_now, max_combo=max_combo,
+                  total_clearings=total_clearings, combos_broken=combos_broken,
+                  score_est=score_est, real_score=real_score, real_best=real_best,
+                  best_before=best_before, record_notified=record_notified,
+                  moves=moves, clear_moves=clear_moves, think_total=think_total,
+                  think_n=think_n, think_max=think_max, hist=hist,
+                  elapsed=time.perf_counter() - session_start)
+        os.makedirs(os.path.dirname(RESUME_PATH), exist_ok=True)
+        with open(RESUME_PATH + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(st, f)
+        os.replace(RESUME_PATH + ".tmp", RESUME_PATH)  # jamais de fichier à moitié écrit
+
     def refresh_panel():
         """Panneau de droite de la fenêtre Pygame : chiffres clés + graphiques."""
-        el = time.perf_counter() - session_start
-        gained = shown_score() - (hist["score"][0] if hist["score"] else 0)
+        st = session_stats()
         last = hist["gain"][-20:]
         env.renderer.stats = [
-            ("Score" + (" (lu)" if real_score is not None else " (estime)"), shown_score()),
-            ("Record", real_best if real_best is not None else env.game_state.highest_score),
+            ("Score" + (" (lu)" if st["score_read"] else " (estime)"), st["score"]),
+            ("Record", st["best"] if st["best"] is not None else env.game_state.highest_score),
             ("Tour", turn),
-            ("Duree", time.strftime("%H:%M:%S", time.gmtime(el))),
-            ("Points / min", int(gained / max(el / 60, 1e-9))),
+            ("Duree", time.strftime("%H:%M:%S", time.gmtime(st["elapsed"]))),
+            ("Points / min", st["ppm"]),
             ("Points / tour (20 der.)", int(sum(last) / max(1, len(last)))),
             ("Combo / max", f"{current_combo} / {max_combo}"),
             ("Combos casses", combos_broken),
             ("Lignes effacees", total_clearings),
-            ("Coups qui effacent", f"{100 * clear_moves / max(1, moves):.0f} %"),
-            ("Reflexion moy / max", f"{think_total / max(1, turn):.2f} / {think_max:.2f} s"),
-            ("Cases pleines", int(np.sum(persisted_grid)) if persisted_grid is not None else 0),
+            ("Coups qui effacent", f"{st['clear_rate']:.0f} %"),
+            ("Reflexion moy / max", f"{st['think_avg']:.2f} / {think_max:.2f} s"),
+            ("Cases pleines", st["filled"]),
         ]
         env.renderer.series = {
             "Score": (hist["score"], (52, 120, 200)),
@@ -371,10 +463,15 @@ def main():
         }
     consecutive_detection_failures = 0
     game_over_notified = False
+    stop_reason = "arret manuel"
     screenshot = None
 
     try:
         while True:
+            if not client.alive:
+                stop_reason = "flux video perdu"
+                logging.error("[!] Flux video perdu (telephone debranche ?).")
+                break
             if use_pygame:
                 for ev in pygame.event.get():
                     if ev.type == pygame.QUIT: raise KeyboardInterrupt
@@ -449,11 +546,21 @@ def main():
             s_read, b_read = read_scores(screenshot)
             # le score ne baisse jamais en cours de partie : une baisse = mauvaise lecture,
             # sauf effondrement (nouvelle partie, score ~0)
+            if s_read is not None and real_score is not None and s_read < real_score // 10:
+                logging.warning(f"[!] Score {s_read} << {real_score} : nouvelle partie ? Combo remis a 0.")
+                current_combo = mslc = 0; best_before = None; record_notified = False
             if s_read is not None and (real_score is None or s_read >= real_score
                                        or s_read < real_score // 10):
                 real_score = s_read
             if b_read is not None:
                 real_best = b_read
+                if best_before is None:  # record déjà battu avant le début du suivi : pas de notif
+                    best_before = b_read
+                    record_notified = record_notified or (real_score is not None and real_score >= b_read)
+            if not record_notified and best_before and real_score is not None and real_score > best_before:
+                record_notified = True
+                logging.info(f"[RECORD] {real_score} > ancien record {best_before}")
+                notify_new_record(session_stats(), best_before, _encode_jpg(screenshot))
 
             if should_scan:
                 grid_crop = screenshot[GRID_Y:GRID_Y+GRID_H, GRID_X:GRID_X+GRID_W]
@@ -494,7 +601,7 @@ def main():
                 grid, shapes, agent, agent_name,
                 current_combo=current_combo, mslc_entrant=mslc)
             elapsed = time.perf_counter() - t0
-            think_total += elapsed; think_max = max(think_max, elapsed)
+            think_total += elapsed; think_n += 1; think_max = max(think_max, elapsed)
             logging.info(f"[+] Plan: {len(planned)} coup(s) en {elapsed:.3f}s "
                          f"| Combo={current_combo} MSLC={mslc}")
 
@@ -535,9 +642,10 @@ def main():
                               for i, s in enumerate(shapes) if np.any(s)]
                     log_defeat(grid, shapes, active)
                     logging.error("[-] Defaite.")
-                    notify_game_over(turn, max_combo, total_clearings,
-                                     time.perf_counter() - session_start, _encode_jpg(screenshot))
+                    notify_game_over(session_stats(), _encode_jpg(screenshot))
                     game_over_notified = True
+                    if os.path.isfile(RESUME_PATH):
+                        os.remove(RESUME_PATH)  # plus rien à reprendre
                     break
 
             # Un tour réel = une ligne JSON (grille, pièces vues, plan, lignes effacées)
@@ -581,9 +689,11 @@ def main():
                     if mslc_sim >= ANDROID_COMBO_WINDOW and current_combo > 0:
                         logging.info(f"  [X] Combo {current_combo} brise (MSLC={mslc_sim})")
                         hud_msg = f"COMBO {current_combo} PERDU"
+                        notify_combo_broken(turn, current_combo)
                         current_combo = 0; combos_broken += 1
                 if use_pygame:
                     update_hud(env, shown_score(), current_combo, hud_msg)
+                save_state(mslc_sim)  # arrêt possible n'importe quand (Ctrl+C) sans perdre le combo
 
                 is_all_clear = all(cell == 0 for r in sim_grid for cell in r)
                 if is_all_clear:
@@ -608,6 +718,7 @@ def main():
                 logging.info(f"  [X] Combo {current_combo} brise en fin de tour (MSLC={mslc})")
                 if use_pygame:
                     update_hud(env, shown_score(), 0, f"COMBO {current_combo} PERDU")
+                notify_combo_broken(turn, current_combo)
                 current_combo = 0; combos_broken += 1
 
             last_had_clears = turn_had_clears; last_had_all_clear = turn_had_all_clear
@@ -619,14 +730,21 @@ def main():
             if ENABLE_LOGGING:
                 with open(TURNS_FILE_PATH, "a", encoding="utf-8") as f:
                     f.write(json.dumps(turn_rec) + "\n")
+            save_state(mslc)
 
-            notify_periodic_stats(turn, max_combo, current_combo, total_clearings, mslc,
-                                   time.perf_counter() - session_start, _encode_jpg(screenshot))
+            notify_periodic_stats(session_stats(), _encode_jpg(screenshot))
 
             time.sleep(DELAY_AFTER_SWIPE if DELAY_AFTER_SWIPE > 0 else 0.1)
 
     except KeyboardInterrupt:
         logging.info("\n[-] Arrete.")
+    except OSError as e:  # téléphone débranché en plein geste : la dernière pose réussie est sauvegardée
+        stop_reason = "connexion perdue"
+        logging.error(f"[!] Connexion au telephone perdue : {e}")
+    except Exception:
+        stop_reason = "erreur, voir le journal"
+        logging.exception("[!] Erreur inattendue")
+        raise
     finally:
         elapsed_total = time.perf_counter() - session_start
         h, rem = divmod(int(elapsed_total), 3600)
@@ -641,7 +759,8 @@ def main():
         logging.info(f"  Score est.: {score_est:,} (bareme du simulateur, pour le recaler)")
         logging.info("=" * 60)
         if not game_over_notified and turn > 0:
-            notify_game_over(turn, max_combo, total_clearings, elapsed_total, _encode_jpg(screenshot))
+            logging.info("  Partie sauvegardee : relancez avec --resume pour la reprendre.")
+            notify_session_stopped(session_stats(), stop_reason, _encode_jpg(screenshot))
         if 'client' in locals() and client: client.stop()
         env.close()
 

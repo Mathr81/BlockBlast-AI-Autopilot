@@ -84,7 +84,7 @@ python run_autopilot.py
 ### CLI arguments
 
 ```
-python run_autopilot.py [--agent 1-6] [--no-pygame] [--speed fast|normal|slow]
+python run_autopilot.py [--agent 1-6] [--no-pygame] [--speed fast|normal|slow] [--resume]
 ```
 
 | Argument | Description |
@@ -93,6 +93,12 @@ python run_autopilot.py [--agent 1-6] [--no-pygame] [--speed fast|normal|slow]
 | `--no-pygame` | Run without the Pygame visualization window (headless); resume a pause with ENTER |
 | `--speed fast` | Reduced animation delays (~2× faster turns) |
 | `--speed slow` | Extended delays, safer on older/slower devices |
+| `--resume` | Continue the saved game: combo, MSLC, stats and charts (see below) |
+
+**Pause a game to use your phone:** close the Pygame window (or Ctrl+C), unplug the phone, use it,
+plug it back in, reopen the Block Blast game, then run `python run_autopilot.py --agent 6 --resume`.
+The state is saved after every placed piece in `logs/resume.json`; without that file, `--resume`
+rebuilds combo / MSLC from the latest log. Unplugging while it runs also stops it cleanly.
 
 **Interactive agent menu (default when `--agent` is omitted):**
 
@@ -132,18 +138,24 @@ TELEGRAM_CHAT_ID=
 
 # Send a stats summary every N turns (0 = disable)
 NOTIFY_STATS_EVERY_N_TURNS=20
+
+# Notify a lost combo only if it was at least N (0 = never)
+NOTIFY_COMBO_BREAK_MIN=50
 ```
 
 Notification events:
 
 | Event | Content |
 |-------|---------|
-| Session start | Agent name |
-| **Revive detected** | Screenshot of the revive screen — action required |
+| Session start | Agent name, resumed turn/combo |
+| Periodic stats (every N turns) | Score read on screen, % of record, points gained since last report, points/min, combo current/max, combos lost, lines, clear rate, grid fill, thinking time |
+| **New record** | Once, when the score passes the best score shown at the start |
+| Combo lost | When a combo of at least `NOTIFY_COMBO_BREAK_MIN` breaks |
 | All Clear | Screenshot captured right after the last piece lands |
-| Periodic stats (every N turns) | Turn, duration, combo current/max, clearings/turn, MSLC |
+| **Revive detected** | Screenshot of the revive screen — action required |
 | Ad / interstitial | Screenshot — manual action required |
-| Game over | Turn count, duration, max combo, total clearings + screenshot |
+| Stopped | Reason (manual stop, phone unplugged…) + stats; the game is saved for `--resume` |
+| Game over | Final score (record or not), turns, duration, full stats + screenshot |
 
 > **Note:** `.env` is gitignored and never committed. Notifications use only Python stdlib (`urllib`, `uuid`) — no external packages required.
 
