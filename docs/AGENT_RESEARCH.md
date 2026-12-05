@@ -369,3 +369,36 @@ python tools/benchmark.py --agent grandmaster grandmaster-v2 --games 96 --max-tu
 # réglage (repartir des poids gén. 3 via --fixed n'est pas prévu : les recopier dans WEIGHTS_V2)
 python tools/tune.py --gens 10 --pop 12 --elite 4 --games 64 --max-turns 300 --procs 4 --objective score --fixed '{"dist":"real"}' --pieces real --assist 0.86 --hand-break 0.75
 ```
+
+### Suite du 5/12 (journée) : protocole avec l'agent complet
+
+Protocole (96 parties, 300 tours, graine 777000), agents complets avec expectimax, 11 puis 8 processus
+en parallèle sur le PC (temps/tour gonflé par la charge) :
+
+| Monde | Agent | Survie moy. | Morts | Points moy. | Médiane | Combo max moy. | ms/tour |
+|---|---|---|---|---|---|---|---|
+| réel + aide 0,86 + casse 0,75 | grandmaster (6) | 229 | 45 | 6,18 M | 6,35 M | 343 | 573 |
+| réel + aide 0,86 + casse 0,75 | **grandmaster-v2 (7)** | **261** | **24** | **7,66 M** | **9,43 M** | **389** | **472** |
+| réel + aide 0,86, 4 poses seules | grandmaster (6) | 225 | 46 | 7,09 M | 10,34 M | 378 | 573 |
+| réel + aide 0,86, 4 poses seules | **grandmaster-v2 (7)** | **267** | **21** | **9,12 M** | **10,84 M** | **446** | **428** |
+
+Mondes uniformes (avec et sans casse de main) : pas encore mesurés (arrêts mémoire).
+
+**Réglage CEM (gén. 4 à 9, reprise depuis la gén. 3)** : n'a pas généralisé. Sur les graines du
+protocole (agent rapide, monde réel complet) : poids actuels + dist réelle 3,83 M médiane / 4,44 M
+moyenne ; poids gén. 3 3,60 M / 4,27 M ; poids gén. 9 3,28 M / 4,06 M. Le réglage poursuit le bruit
+(moyenne géométrique sur 64 parties, graines changeantes). `WEIGHTS_V2` garde donc les poids actuels.
+Fichiers : `logs/tune_g3.json`, `logs/tune_g9.json` (non versionnés).
+
+**Fonction de valeur apprise (Colab T4, `colab/value_net.ipynb`)** : 249 549 après-états de 1 200
+parties (`tools/gen_value_data.py`, agent v2 rapide, monde réel complet, horizon 40 tours). MLP
+71-256-256-128-2. Validation : R² des points futurs 0,72 contre 0,71 avec le combo seul ; AUC de la
+mort dans l'horizon 0,61 (sur-apprentissage dès l'époque 25). Branchée dans l'agent (poids `value`,
+`value_death`) elle **dégrade** le jeu, d'autant plus que son poids est fort (agent rapide, monde réel
+complet : 3,83 M → 2,07 M de médiane avec `value_death` 100 ; 0,53 M avec 400). Elle apprend surtout
+des corrélations de partie (combo 0 = mauvaise phase : grille vide notée 26 % de risque de mort), pas
+ce qui distingue deux fins de tour. Non adoptée (poids 0, réseau non versionné). Pistes si on reprend :
+TD sur beaucoup plus d'états, réseau convolutif, cible relative entre candidats d'un même tour
+(distillation de l'expectimax), augmentation de données.
+`colab/train_from_scratch.ipynb` : même chose, mais génère les parties sur le CPU de Colab (2 cœurs :
+lent ; le GPU n'accélère pas la recherche de l'agent, qui est du Python séquentiel).
