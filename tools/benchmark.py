@@ -68,12 +68,13 @@ def _to5x5(form):
 
 
 def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMBO_WINDOW,
-              hand_break=0.0, pieces="uniform", assist=0.0):
+              hand_break=0.0, pieces="uniform", assist=0.0, trace=None):
     """Joue une partie ; vérifie chaque coup avec les règles (indépendamment de l'agent).
     hand_break : probabilité qu'une main entière sans effacer casse le combo (réel ~0,75).
     assist : probabilité que le jeu remplace une main injouable (réel ~0,86).
     Les tirages aléatoires de ces deux règles ont leur propre générateur : sans eux,
-    la suite des mains est la même pour tous les agents."""
+    la suite des mains est la même pour tous les agents.
+    trace : liste à remplir, un (grille 64 bits, combo, mslc, points du tour) par tour joué."""
     rng = random.Random(seed)
     ev = random.Random(seed * 7919 + 1)
     agent, name = make_agent(agent_key, weights)
@@ -118,6 +119,8 @@ def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMB
         if combo and not hand_cleared and ev.random() < hand_break:
             combo = 0  # règle observée parfois sur le téléphone : main entière sans effacer
         turns += 1
+        if trace is not None:
+            trace.append((grid_to_mask(grid), combo, mslc, points))
     return dict(turns=turns, died=turns < max_turns, lines=lines, max_combo=max_combo, points=points,
                 clear_rate=clear_moves / max(1, 3 * turns), plan_time=plan_time / max(1, turns))
 

@@ -40,6 +40,10 @@ WEIGHTS = {
     # Distribution des pièces supposée (évaluation + expectimax) : "uniform" ou "real"
     # (mesurée sur le vrai jeu, agents/piece_dist.json)
     "dist":      "uniform",
+    # Fonction de valeur apprise (agents/value_net.npz, colab/value_net.ipynb), ajoutée aux
+    # feuilles : + value x points futurs prédits (millions) - value_death x proba de mort prédite
+    "value":         0.0,
+    "value_death":   0.0,
     # Évaluation de la grille finale
     "filled":        2.61,   # par case occupée
     "iso":           0.14,    # case vide isolée (seule une 1x1 y entre)
@@ -358,6 +362,12 @@ def search_turn(g0, pieces, combo, mslc, W=WEIGHTS, beam=BEAM, top=TOP_LEAVES):
         scored.append((R + quick_eval(g, W), R, path, g, cb, ms))
     scored.sort(key=lambda x: x[0], reverse=True)
     leaves = [(R + full_eval(g, W), R, path, g, cb, ms) for _, R, path, g, cb, ms in scored[:top]]
+    w_v, w_vd = W.get("value", 0.0), W.get("value_death", 0.0)
+    if w_v or w_vd:
+        from agents.value_net import get_net
+        p_death, fut = get_net()([l[3] for l in leaves], [l[4] for l in leaves], [l[5] for l in leaves])
+        leaves = [(v + w_v * float(f) - w_vd * float(d),) + l[1:]
+                  for l, v, f, d in zip(leaves, (l[0] for l in leaves), fut, p_death)]
     leaves.sort(key=lambda x: x[0], reverse=True)
     return leaves, placed
 

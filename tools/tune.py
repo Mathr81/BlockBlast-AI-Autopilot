@@ -58,15 +58,19 @@ def main():
     ap.add_argument("--pieces", choices=["uniform", "real"], default="uniform")
     ap.add_argument("--assist", type=float, default=0.0)
     ap.add_argument("--hand-break", type=float, default=0.0)
+    ap.add_argument("--sigma", type=float, default=0.5,
+                    help="écart initial relatif (0.5 au départ ; plus petit pour reprendre un réglage)")
+    ap.add_argument("--start-gen", type=int, default=0,
+                    help="reprise : décale les graines pour ne pas rejouer les parties déjà vues")
     args = ap.parse_args()
     world = dict(pieces=args.pieces, assist=args.assist, hand_break=args.hand_break)
     keys = TUNED + COMBO if args.objective == "score" else TUNED
 
     rng = random.Random(args.seed)
     mu = {k: args.fixed.get(k, WEIGHTS[k]) for k in keys}
-    sigma = {k: max(0.5 * abs(v), 0.5) for k, v in mu.items()}
+    sigma = {k: max(args.sigma * abs(v), args.sigma) for k, v in mu.items()}
     with Pool(args.procs or os.cpu_count()) as pool:
-        for gen in range(args.gens):
+        for gen in range(args.start_gen, args.start_gen + args.gens):
             t0 = time.time()
             seeds = [100_000 * (gen + 1) + i for i in range(args.games)]
             pop = [dict(mu)]  # la moyenne courante sert de référence
