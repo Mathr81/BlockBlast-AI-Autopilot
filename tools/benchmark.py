@@ -24,7 +24,20 @@ import numpy as np
 
 from autopilot.config import ANDROID_COMBO_WINDOW
 from autopilot.planner import clear_points, plan_entire_turn_sequence, simulate_local_placement
-from agents.grandmaster_agent import sample_piece
+from agents.grandmaster_agent import grid_to_mask, sample_piece, search_turn
+
+_REAL = None
+
+
+def _hand(rng, pieces):
+    """Une main : uniforme (17 familles, scénario dur) ou distribution réelle mesurée."""
+    global _REAL
+    if pieces == "uniform":
+        return [sample_piece(rng) for _ in range(3)]
+    if _REAL is None:
+        from agents.piece_dist import RealPieces
+        _REAL = RealPieces()
+    return _REAL.hand(rng)
 
 
 def make_agent(key, weights=None):
@@ -51,15 +64,26 @@ def _to5x5(form):
 
 
 def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMBO_WINDOW,
-              hand_break=False):
-    """Joue une partie ; vérifie chaque coup avec les règles (indépendamment de l'agent)."""
+              hand_break=0.0, pieces="uniform", assist=0.0):
+    """Joue une partie ; vérifie chaque coup avec les règles (indépendamment de l'agent).
+    hand_break : probabilité qu'une main entière sans effacer casse le combo (réel ~0,75).
+    assist : probabilité que le jeu remplace une main injouable (réel ~0,86).
+    Les tirages aléatoires de ces deux règles ont leur propre générateur : sans eux,
+    la suite des mains est la même pour tous les agents."""
     rng = random.Random(seed)
+    ev = random.Random(seed * 7919 + 1)
     agent, name = make_agent(agent_key, weights)
     grid = [[0] * 8 for _ in range(8)]
     combo = mslc = turns = lines = max_combo = clear_moves = points = 0
     plan_time = 0.0
     while turns < max_turns:
-        trio = [sample_piece(rng) for _ in range(3)]
+        trio = _hand(rng, pieces)
+        if assist and ev.random() < assist:
+            g = grid_to_mask(grid)
+            for _ in range(20):
+                if search_turn(g, trio, 0, 0, beam=40, top=1)[1] == 3:
+                    break
+                trio = _hand(ev, pieces)
         shapes = [_to5x5(p.form) for p in trio]
         t0 = time.perf_counter()
         plan = plan_entire_turn_sequence(np.array(grid, dtype=np.int8), shapes, agent, name,
@@ -87,7 +111,7 @@ def play_game(agent_key, seed, max_turns, weights=None, true_window=ANDROID_COMB
                 max_combo = max(max_combo, combo)
             elif combo and mslc >= true_window:
                 combo = 0
-        if hand_break and combo and not hand_cleared:
+        if combo and not hand_cleared and ev.random() < hand_break:
             combo = 0  # règle observée parfois sur le téléphone : main entière sans effacer
         turns += 1
     return dict(turns=turns, died=turns < max_turns, lines=lines, max_combo=max_combo, points=points,
@@ -99,10 +123,10 @@ def _job(a):
 
 
 def run(agent_key, games, max_turns, seed0=1000, weights=None, procs=None,
-        true_window=ANDROID_COMBO_WINDOW, hand_break=False):
+        true_window=ANDROID_COMBO_WINDOW, hand_break=0.0, pieces="uniform", assist=0.0):
     with Pool(procs or os.cpu_count()) as pool:
-        return pool.map(_job, [(agent_key, seed0 + i, max_turns, weights, true_window, hand_break)
-                               for i in range(games)])
+        return pool.map(_job, [(agent_key, seed0 + i, max_turns, weights, true_window, hand_break,
+                                pieces, assist) for i in range(games)], chunksize=1)
 
 
 def summarize(key, res):
@@ -127,13 +151,19 @@ if __name__ == "__main__":
                     help='poids Grand Maitre a surcharger, ex: \'{"miss": 200}\'')
     ap.add_argument("--true-window", type=int, default=ANDROID_COMBO_WINDOW,
                     help="règle du jeu simulé : poses sans effacer qui cassent le combo")
-    ap.add_argument("--hand-break", action="store_true",
-                    help="règle du jeu simulé : une main entière sans effacer casse aussi le combo")
+    ap.add_argument("--hand-break", type=float, nargs="?", const=1.0, default=0.0,
+                    help="règle du jeu simulé : probabilité qu'une main entière sans effacer casse "
+                         "le combo (seul = 1 ; mesuré sur le vrai jeu : 5 fois sur 7, ~0.75)")
+    ap.add_argument("--pieces", choices=["uniform", "real"], default="uniform",
+                    help="uniform = 17 familles équiprobables (dur) ; real = distribution mesurée")
+    ap.add_argument("--assist", type=float, default=0.0,
+                    help="probabilité que le jeu remplace une main injouable (mesuré : ~0.86)")
     ap.add_argument("--procs", type=int, default=None,
                     help="processus en parallèle (défaut : nb de cœurs ; baisser si peu de RAM)")
     args = ap.parse_args()
     for key in args.agent:
         t0 = time.time()
         summarize(key, run(key, args.games, args.max_turns, args.seed, args.weights,
-                           procs=args.procs, true_window=args.true_window, hand_break=args.hand_break))
+                           procs=args.procs, true_window=args.true_window, hand_break=args.hand_break,
+                           pieces=args.pieces, assist=args.assist))
         print(f"   ({time.time() - t0:.0f}s)")
