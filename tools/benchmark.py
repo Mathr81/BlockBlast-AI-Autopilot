@@ -47,6 +47,10 @@ def make_agent(key, weights=None):
     if key == "grandmaster-fast":
         from agents.grandmaster_agent import GrandmasterAgent
         return GrandmasterAgent(weights=weights, lookahead=False), "Grand Maitre"
+    if key in ("grandmaster-v2", "grandmaster-v2-fast"):
+        from agents.grandmaster_agent import WEIGHTS_V2, GrandmasterAgent
+        return GrandmasterAgent(weights=dict(WEIGHTS_V2, **(weights or {})),
+                                lookahead=key == "grandmaster-v2"), "Grand Maitre"
     if key == "tacticien":
         from agents.master_tactician_agent import MasterTacticianAgent
         return MasterTacticianAgent(sample_size=16), "Tacticien Personnalise"

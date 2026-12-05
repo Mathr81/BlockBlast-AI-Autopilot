@@ -11,6 +11,7 @@ Usage :  python tools/tune.py --objective score --max-turns 300 --gens 12 --pop 
 Les meilleurs poids sont affichés à chaque génération (à recopier dans WEIGHTS).
 """
 import argparse
+import json
 import math
 import os
 import random
@@ -27,14 +28,16 @@ from agents.grandmaster_agent import WEIGHTS
 
 TUNED = ["filled", "iso", "trans", "dead", "miss", "fragile", "fragile_big", "regions",
          "near7", "near6", "line"]
-COMBO = ["combo_line", "combo_break", "combo_break_lvl", "mslc_end", "mslc_end_lvl"]
+COMBO = ["combo_line", "combo_break", "combo_break_lvl", "mslc_end", "mslc_end_lvl", "multi",
+         "hand_break"]
 POSITIVE = ("filled", "iso", "trans", "dead", "miss", "fragile", "fragile_big", "regions",
-            "combo_line", "combo_break", "combo_break_lvl", "mslc_end", "mslc_end_lvl")
+            "combo_line", "combo_break", "combo_break_lvl", "mslc_end", "mslc_end_lvl", "multi",
+            "hand_break")
 
 
 def _job(a):
-    weights, seed, max_turns, objective = a
-    res = play_game("grandmaster-fast", seed, max_turns, weights)
+    weights, seed, max_turns, objective, world = a
+    res = play_game("grandmaster-fast", seed, max_turns, weights, **world)
     return res["turns"] if objective == "survival" else res["points"]
 
 
@@ -50,11 +53,17 @@ def main():
                     help="survival = tours survécus ; score = points marqués en --max-turns tours")
     ap.add_argument("--procs", type=int, default=None,
                     help="processus en parallèle (défaut : nb de cœurs ; baisser si peu de RAM)")
+    ap.add_argument("--fixed", type=json.loads, default={},
+                    help='poids imposés, non réglés, ex: {"dist": "real"}')
+    ap.add_argument("--pieces", choices=["uniform", "real"], default="uniform")
+    ap.add_argument("--assist", type=float, default=0.0)
+    ap.add_argument("--hand-break", type=float, default=0.0)
     args = ap.parse_args()
+    world = dict(pieces=args.pieces, assist=args.assist, hand_break=args.hand_break)
     keys = TUNED + COMBO if args.objective == "score" else TUNED
 
     rng = random.Random(args.seed)
-    mu = {k: WEIGHTS[k] for k in keys}
+    mu = {k: args.fixed.get(k, WEIGHTS[k]) for k in keys}
     sigma = {k: max(0.5 * abs(v), 0.5) for k, v in mu.items()}
     with Pool(args.procs or os.cpu_count()) as pool:
         for gen in range(args.gens):
@@ -67,7 +76,8 @@ def main():
                 for k in POSITIVE:
                     if k in w:
                         w[k] = max(0.0, w[k])
-            jobs = [(w, s, args.max_turns, args.objective) for w in pop for s in seeds]
+            jobs = [(dict(args.fixed, **w), s, args.max_turns, args.objective, world)
+                    for w in pop for s in seeds]
             turns = pool.map(_job, jobs, chunksize=1)
             # Moyenne géométrique : la durée des parties est très dispersée, une partie
             # chanceuse ne doit pas suffire à classer un jeu de poids en tête

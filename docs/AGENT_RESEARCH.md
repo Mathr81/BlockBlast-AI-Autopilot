@@ -295,3 +295,77 @@ Rafales de captures `screencap` (lecture seule) recoupées avec les journaux :
    main entière sans effacer, ou casser après seulement 3 poses ?
 2. Le « combo 8 » après « combo 4 » + 2 lignes : y a-t-il eu d'autres effacements entre les deux ?
 3. Le jeu propose-t-il parfois un triplet impossible à placer ? (si jamais : la distribution est aidée)
+
+## 10. Simulateur fidèle (session du 5/12, nuit)
+
+Colab : le MCP n'a pas répondu (délai de connexion dépassé), tout a tourné sur le PC, sans partie
+en cours. Les longs calculs ont été arrêtés par Claude Code faute de mémoire (voir « Reprendre »).
+
+### Distribution réelle des pièces (`tools/piece_stats.py` → `agents/piece_dist.json`)
+718 tours, 2 151 pièces (les deux JSONL). **Rien à voir avec l'uniforme** :
+- barre de 4 : 20,7 % (verticale 338, horizontale 107) ; L de 4 : 17,6 % (une orientation à 142,
+  trois sous 10) ; S/Z : 14,4 % ; T : 11,4 % ; grand L 3x3 : 10,7 % ; barre de 5 : 9,8 % ;
+  carré 2x2 : 7,3 % ; carré 3x3 : 5,4 % ; rectangle 2x3 : 1,9 %.
+- **jamais vues** : croix, U. Pièces de 1 à 3 cases (dont diagonales) : 0,5 % au total, surtout en
+  début de partie.
+- Dépendance au remplissage : faible (khi² 33 pour 16 ddl sur les familles fréquentes, surtout la
+  tranche < 12 cases = début de partie). Non modélisée.
+- **Une main ne répète presque jamais une forme** : 25 mains sur 718, contre 118 attendues en tirage
+  indépendant. Modélisé par rejet (`RealPieces.hand`).
+- **Le jeu aide** : sur 452 tours à ≥ 20 cases, 2 mains injouables (les 2 fins de partie) contre
+  14,3 attendues avec la distribution mesurée sans aide, alors que chaque pièce prise seule rentre
+  *moins* souvent que tirée au hasard (95,4 % vs 97,5 %). Estimation : ~86 % des mains injouables
+  sont remplacées (`benchmark --assist 0.86`). Les triplets ne sont donc **pas** toujours jouables.
+
+### Barème (`tools/score_fit.py`)
+Régression sur fenêtres de 5 à 10 tours (partie du 5/12, sans dérive du compteur) : par rapport à
+1 ligne, 2 lignes x1,2, **3 lignes x1,8, 4 lignes x3,3** : `line_bonus` (1, 1, 2, 3) tient dans le
+bruit, pas de changement. All Clear : 3 cas seulement, coefficients instables (signe changeant) :
+pas estimable, pas de gros bonus visible.
+
+### Main entière sans effacer (`tools/score_fit.py`, 2e partie)
+Seules comptent les mains suivies d'une pose qui efface (sinon la règle des 4 poses casse de toute
+façon : tours 559 et 568 du 4/12 écartés ; 424 du 5/12 = main d'une seule pièce après reprise).
+Cassé : 570, 575, 588 (4/12), 123, 166 (5/12). Conservé : 554 (4/12) et 473 (doc). **5 sur 7,
+p ≈ 0,7** : `benchmark --hand-break 0.75`. Aucun motif trouvé (combo, mslc, temps).
+
+### Monde simulé « réel » et nouvelles options
+`tools/benchmark.py --pieces real --assist 0.86 --hand-break 0.75` (les tirages de l'aide et de la
+casse ont leur propre générateur : sans eux, la suite des mains reste la même pour tous les agents).
+`--pieces uniform` reste le scénario dur.
+
+Agent : poids `"dist": "real"` (évaluation `full_eval` et expectimax avec la distribution mesurée,
+familles < 0,5 % ignorées) et `"multi"` (prime des effacements de 3-4 lignes x combo, 0 par défaut).
+`WEIGHTS_V2` = poids actuels + `dist: real`. Benchmark : `--agent grandmaster-v2` /
+`grandmaster-v2-fast`. Autopilote : **menu 7 / `--agent 7`** (le 6 reste l'agent recommandé tant que
+le protocole complet n'a pas tranché).
+
+### Résultats (96 parties, 300 tours, graine 777000)
+| Monde | Agent | Survie moy. | Points moy. | Médiane | Combo max moy. | ms/tour |
+|---|---|---|---|---|---|---|
+| uniforme, 4 poses | grandmaster (base) | 137 | 2,20 M | 1,11 M | 180 | 1 062 (PC chargé) |
+| réel + aide + casse 0,75 | grandmaster-fast, dist uniforme | 186 | 4,02 M | 2,85 M | 255 | 34 |
+| réel + aide + casse 0,75 | grandmaster-fast, **dist réelle** | **201** | **4,44 M** | **3,83 M** | **278** | 30 |
+
+Base « uniforme » : plus basse que le § 4 (2,55 M / 1,40 M) alors que le barème multi-lignes
+paie plus. Cause non vérifiée : le § 4 précède `hand_break = 1.0` (prudence qui coûte dans un monde
+sans casse de main) et ce lot tournait avec un 2e calcul en parallèle (1,06 s/tour : l'expectimax
+a un budget en secondes). À re-mesurer seul. Les 3 autres bases (uniforme + casse, réel, réel + casse, agent complet)
+n'ont pas abouti (arrêt mémoire).
+
+Réglage CEM dans le monde réel (agent rapide, dist réelle, 64 parties x 300 tours, pop 12) : 3
+générations sur 10 avant l'arrêt. Moyenne géométrique de la population 1,29 M → 1,39 M → 1,62 M.
+Tendances : `combo_break` monte (20 → 35), `multi` > 0 (0,2-0,4), `hand_break` ~1, `combo_line` et
+`line` baissent. Poids gén. 3 (**non validés**, ne pas adopter sans le protocole) :
+`{"filled": 2.762, "iso": 0.274, "trans": 4.246, "dead": 3.792, "miss": 139.271, "fragile": 20.458,
+"fragile_big": 46.653, "regions": 0.398, "near7": 2.489, "near6": 1.057, "line": 0.639,
+"combo_line": 0.098, "combo_break": 34.882, "combo_break_lvl": 0.845, "mslc_end": 0.965,
+"mslc_end_lvl": 0.072, "multi": 0.31, "hand_break": 1.095}`
+
+### Reprendre (de préférence sur Colab : le PC a ~2 Go de RAM libre)
+```
+# bases manquantes, agent complet (procs 4 max sur le PC)
+python tools/benchmark.py --agent grandmaster grandmaster-v2 --games 96 --max-turns 300 --seed 777000 --procs 4 --pieces real --assist 0.86 --hand-break 0.75
+# réglage (repartir des poids gén. 3 via --fixed n'est pas prévu : les recopier dans WEIGHTS_V2)
+python tools/tune.py --gens 10 --pop 12 --elite 4 --games 64 --max-turns 300 --procs 4 --objective score --fixed '{"dist":"real"}' --pieces real --assist 0.86 --hand-break 0.75
+```

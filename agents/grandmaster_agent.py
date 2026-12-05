@@ -34,6 +34,12 @@ WEIGHTS = {
     # (x ce poids). Le vrai jeu l'a cassé ainsi au tour 588 du 4/12, mais pas aux tours 473
     # et 554 : règle exacte inconnue, voir docs/AGENT_RESEARCH.md.
     "hand_break":    1.0,
+    # Prime des gros effacements (le jeu paie 3 lignes x2, 4 lignes x3) : par ligne au-delà
+    # de la prime normale x min(combo, COMBO_CAP). 0 = l'agent l'ignore.
+    "multi":         0.0,
+    # Distribution des pièces supposée (évaluation + expectimax) : "uniform" ou "real"
+    # (mesurée sur le vrai jeu, agents/piece_dist.json)
+    "dist":      "uniform",
     # Évaluation de la grille finale
     "filled":        2.61,   # par case occupée
     "iso":           0.14,    # case vide isolée (seule une 1x1 y entre)
@@ -56,6 +62,10 @@ WEIGHTS = {
     "combo_window": AGENT_COMBO_WINDOW,
 }
 COMBO_CAP = 60
+
+# Grand Maître v2 : distribution réelle des pièces + poids réglés dans le monde simulé fidèle
+# (pièces réelles, aide du jeu 0,86, casse de main 0,75 : docs/AGENT_RESEARCH.md § 10)
+WEIGHTS_V2 = dict(WEIGHTS, dist="real")
 
 # Réglages de recherche
 BEAM = 300            # états gardés entre deux pièces
@@ -170,6 +180,37 @@ def sample_piece(rng):
     return rng.choice(rng.choice(FAMILIES))
 
 
+_FAM_P = {"uniform": [FAMILY_P] * len(FAMILIES)}
+_REAL = []
+
+
+def _real_pieces():
+    if not _REAL:
+        from agents.piece_dist import RealPieces
+        _REAL.append(RealPieces())
+    return _REAL[0]
+
+
+def _fam_p(dist):
+    """Probabilité de chaque famille ; les familles presque jamais vues (< 0,5 %) sont
+    ignorées par l'évaluation (gain de temps, contribution négligeable)."""
+    p = _FAM_P.get(dist)
+    if p is None:
+        rp = _real_pieces()
+        fam_of = {pc.key: i for i, fam in enumerate(FAMILIES) for pc in fam}
+        p = [0.0] * len(FAMILIES)
+        for pc, x in zip(rp.pieces, rp.p):
+            p[fam_of[pc.key]] += x
+        p = _FAM_P[dist] = [x if x >= 0.005 else 0.0 for x in p]
+    return p
+
+
+def sample_hand(rng, dist="uniform"):
+    if dist == "uniform":
+        return [sample_piece(rng) for _ in range(3)]
+    return _real_pieces().hand(rng)
+
+
 # ─────────────────────────────────────────────────────────────────────
 # ÉVALUATION
 # ─────────────────────────────────────────────────────────────────────
@@ -202,17 +243,19 @@ def full_eval(g, W=WEIGHTS):
     free = FULL ^ g
     score = quick_eval(g, W)
     miss = fragile = fragile_big = 0.0
-    for fam in FAMILIES:
+    for fam, fp in zip(FAMILIES, _fam_p(W.get("dist", "uniform"))):
+        if not fp:
+            continue
         cnt = 0
         for p in fam:
             v = p.fit_anchors(free)
             if v:
                 cnt += v.bit_count()
         if not cnt:
-            miss += FAMILY_P
-        fragile += FAMILY_P / (1 + cnt)
+            miss += fp
+        fragile += fp / (1 + cnt)
         if fam[0].size >= 5:
-            fragile_big += FAMILY_P / (1 + cnt)
+            fragile_big += fp / (1 + cnt)
     regions = _count_regions(free)
     cov = 0
     for p in COVER_PIECES:
@@ -246,6 +289,7 @@ def search_turn(g0, pieces, combo, mslc, W=WEIGHTS, beam=BEAM, top=TOP_LEAVES):
     win = W["combo_window"]
     w_line, w_cl = W["line"], W["combo_line"]
     w_br, w_brl = W["combo_break"], W["combo_break_lvl"]
+    w_mu = W.get("multi", 0.0)
     cap = COMBO_CAP
     level = {(g0, (1 << n) - 1, mslc, combo): (0.0, ())}
     placed = 0
@@ -275,7 +319,7 @@ def search_turn(g0, pieces, combo, mslc, W=WEIGHTS, beam=BEAM, top=TOP_LEAVES):
                     if cleared:
                         ng &= ~full
                         cb2 = cb + cleared
-                        R2 = R + w_line * cleared + w_cl * cleared * min(cb2, cap)
+                        R2 = R + w_line * cleared + (w_cl + w_mu * max(0, cleared - 2)) * cleared * min(cb2, cap)
                         ms2 = 0
                     else:
                         ms2 = ms + 1
@@ -372,7 +416,7 @@ class GrandmasterAgent:
         n = 0
         t0 = time.perf_counter()
         for _ in range(W["la_samples"]):
-            trio = [sample_piece(rng) for _ in range(3)]
+            trio = sample_hand(rng, W.get("dist", "uniform"))
             for i, (_, _, _, g, cb, ms) in enumerate(cands):
                 sub, placed = search_turn(g, trio, cb, ms, W, beam=40, top=8)
                 totals[i] += sub[0][0] if placed == 3 else -W["death"]
