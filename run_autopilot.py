@@ -503,6 +503,8 @@ def main():
     real_score = real_best = None   # lus à l'écran (autopilot/score_reader.py)
     hist = {"score": [], "combo": [], "gain": []}
     recent_recs = deque(maxlen=11); last_off = None  # contrôle du combo par le score lu
+    low_reads = 0  # lectures de suite très en dessous du score : 2 = nouvelle partie
+    fast_hits = 0  # tours de suite où le score fait croire à un combo effondré
     moves = clear_moves = combos_broken = think_n = 0; think_total = think_max = 0.0
     best_before = None; record_notified = False  # record au début de la partie (notif « record »)
     if resume:
@@ -745,9 +747,17 @@ def main():
             # le score ne baisse jamais en cours de partie : une baisse = mauvaise lecture,
             # sauf effondrement (nouvelle partie, score ~0)
             if s_read is not None and real_score is not None and s_read < real_score // 10:
-                logging.warning(f"[!] Score {s_read} << {real_score} : nouvelle partie ? Combo remis a 0.")
-                current_combo = mslc = 0; best_before = None; record_notified = False
-                recent_recs.clear(); last_off = None
+                low_reads += 1
+                if low_reads < 2:  # une lecture isolée : chiffres perdus (7 255 180 lu 7 284, 6/12)
+                    logging.warning(f"[!] Score lu {s_read} << {real_score} : lecture douteuse, ignoree.")
+                    s_read = None
+                else:
+                    logging.warning(f"[!] Score {s_read} << {real_score} deux fois de suite : "
+                                    f"nouvelle partie ? Combo remis a 0.")
+                    current_combo = mslc = 0; best_before = None; record_notified = False
+                    recent_recs.clear(); last_off = None
+            elif s_read is not None:
+                low_reads = 0
             if s_read is not None and (real_score is None or s_read >= real_score
                                        or s_read < real_score // 10):
                 real_score = s_read
@@ -897,9 +907,13 @@ def main():
             # Effondrement net sur 3 tours (combo cassé par le jeu, x100 sur les points) : tout de suite
             fast = (combo_offset(recs[-4:], ANDROID_COMBO_WINDOW, min_lines=3)
                     if current_combo >= 40 and len(recs) >= 4 else None)
-            if fast is not None and fast < -0.75 * current_combo:
+            collapse = fast is not None and fast < -0.75 * current_combo
+            fast_hits = fast_hits + 1 if collapse else 0
+            if collapse and fast_hits >= 2:
+                # 2 tours de suite : un compteur de score encore en retard ne suffit pas
+                # (191 -> 46 à tort le 6/12, score lu 0,8 s après le dernier efface)
                 off = fast
-            elif len(recs) == recent_recs.maxlen and turn % 5 == 0:
+            elif not collapse and len(recs) == recent_recs.maxlen and turn % 5 == 0:
                 o = combo_offset(recs, ANDROID_COMBO_WINDOW)
                 tol = max(10, current_combo / 8)  # bruit : le score à l'écran défile encore
                 if (o is not None and last_off is not None
@@ -910,7 +924,7 @@ def main():
                 fixed = max(0, current_combo + round(off))
                 logging.info(f"  [COMBO] D'apres le score, le jeu est a ~{fixed} "
                              f"et non {current_combo} : recale.")
-                current_combo = fixed; recent_recs.clear(); last_off = None
+                current_combo = fixed; recent_recs.clear(); last_off = None; fast_hits = 0
 
             last_had_clears = turn_had_clears; last_had_all_clear = turn_had_all_clear
             persisted_grid = np.array(sim_grid, dtype=np.int8)
