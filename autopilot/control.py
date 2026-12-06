@@ -7,7 +7,7 @@ import time
 import numpy as np
 from autopilot.scrcpy_client import ACTION_DOWN, ACTION_MOVE, ACTION_UP
 from autopilot.config import (
-    DRAG_GAIN_X, DRAG_GAIN_Y, BASE_VERTICAL_OFFSET,
+    DRAG_GAIN_X, DRAG_GAIN_Y, BASE_VERTICAL_OFFSET, DRAG_PRESS_S, DRAG_MOVE_S, DRAG_HOLD_S,
     GRID_X, GRID_Y, GRID_W, GRID_H,
     SLOT_W, SLOT_H, SLOT_Y, SLOT_X_POSITIONS,
     REVIVE_PX1_X, REVIVE_PX1_Y, REVIVE_PX2_X, REVIVE_PX2_Y,
@@ -52,8 +52,8 @@ def send_drag(client, x1, y1, x2, y2):
         px = py = arc = 0
 
     client.control.touch(sx1, sy1, ACTION_DOWN)
-    time.sleep(0.08)
-    t0, dur = time.perf_counter(), 0.28
+    time.sleep(DRAG_PRESS_S)
+    t0, dur = time.perf_counter(), DRAG_MOVE_S
     while True:
         t = (time.perf_counter() - t0) / dur
         if t >= 1.0:
@@ -66,7 +66,7 @@ def send_drag(client, x1, y1, x2, y2):
             ACTION_MOVE)
         time.sleep(0.006)
     client.control.touch(sx2, sy2, ACTION_MOVE)
-    time.sleep(0.18)
+    time.sleep(DRAG_HOLD_S)
     client.control.touch(sx2, sy2, ACTION_UP)
 
 

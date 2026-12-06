@@ -24,6 +24,11 @@ COLOR_DIFF_THRESHOLD      = 40
 DRAG_GAIN_X          = 1.4
 DRAG_GAIN_Y          = 1.4
 BASE_VERTICAL_OFFSET = 270
+# Durées d'un glissé (s) : appui avant de bouger, déplacement, maintien sur la cible avant de lâcher.
+# Avant le 6/12 : 0.08 / 0.28 / 0.18 (revenir à ces valeurs si des poses ratent : « manquante(s) »)
+DRAG_PRESS_S = 0.05
+DRAG_MOVE_S  = 0.18
+DRAG_HOLD_S  = 0.10
 
 # ─── TIMING ───────────────────────────────────────────────────────────
 PREVIEW_DELAY          = 0      # Délai avant d'exécuter un coup (0 = instantané)
