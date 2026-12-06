@@ -14,6 +14,10 @@ SLOT_X_POSITIONS = [95, 410, 725]
 MINI_BLOCK_SIZE  = 50
 
 GRID_BRIGHTNESS_THRESHOLD = 70
+# Une case claire n'est un bloc que si son centre est uni (écart-type des gris sous ce seuil) :
+# le texte « Combo N » et les étincelles sont clairs mais pas unis. Mesuré le 6/12 sur 40 images :
+# texte >= 31, blocs nets < 15 (logs/frames_*, option --dump-frames).
+GRID_BLOCK_MAX_STD = 20
 COLOR_DIFF_THRESHOLD      = 40
 
 # ─── DRAG ─────────────────────────────────────────────────────────────

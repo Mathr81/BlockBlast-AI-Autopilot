@@ -44,7 +44,7 @@ from autopilot.config import (
 )
 from autopilot.vision import (
     capture_and_extract, shapes_are_valid,
-    get_trimmed_shape_form, extract_grid, fits_anywhere, game_over_possible,
+    get_trimmed_shape_form, extract_grid, extract_cells, fits_anywhere, game_over_possible,
 )
 from autopilot.planner import (
     clear_points, combo_offset, plan_entire_turn_sequence, simulate_local_placement,
@@ -337,14 +337,15 @@ def dump_frame(sc, expect, seen, tag, **info):
 def screen_settled(expect_grid, need_hand, allow_extra=False):
     """Renvoie ready(sc) : une clé de l'écran s'il montre la grille attendue (et une main complète
     et valide si need_hand), sinon None. Animations finies = même clé sur plusieurs images.
-    allow_extra : des cases vides vues pleines (effacement en cours, texte du score par-dessus)
-    sont tolérées ; une case attendue pleine vue vide ne l'est jamais."""
+    allow_extra : des blocs vus là où on attend du vide (effacement en cours) sont tolérés ;
+    une case attendue pleine vue vide ne l'est jamais. Un texte par-dessus (« Combo N ») ne
+    compte ni comme bloc en trop, ni comme case manquante (vision.extract_cells)."""
     expect = np.asarray(expect_grid, dtype=np.int8) > 0
 
     def ready(sc):
-        grid, shapes, _ = capture_and_extract(sc)
-        seen = np.asarray(grid) > 0
-        missing, extra = int(np.sum(expect & ~seen)), int(np.sum(seen & ~expect))
+        _, shapes, _ = capture_and_extract(sc)
+        seen, block = extract_cells(sc[GRID_Y:GRID_Y + GRID_H, GRID_X:GRID_X + GRID_W])
+        missing, extra = int(np.sum(expect & ~seen)), int(np.sum(block & ~expect))
         ready.looks += 1
         if (missing or extra) and ready.looks in (2, 4):
             dump_frame(sc, expect, seen, "tour", look=ready.looks, missing=missing, extra=extra)
@@ -378,13 +379,13 @@ CLEAR_SETTLE_MAX = 1.5
 
 
 def targets_free(form, row, col, expect=None):
-    """ready(sc) pour smart_sleep : une clé quand toutes les cases où la pièce va être posée
-    paraissent vides à l'écran, sinon None."""
+    """ready(sc) pour smart_sleep : une clé quand aucune des cases où la pièce va être posée
+    ne montre de bloc (un bloc en cours d'effacement compte, un texte par-dessus non), sinon None."""
     cells = [(row + i, col + j) for i, r in enumerate(form) for j, v in enumerate(r) if v]
 
     def ready(sc):
-        grid = extract_grid(sc[GRID_Y:GRID_Y + GRID_H, GRID_X:GRID_X + GRID_W])
-        lit = sum(int(grid[r][c] > 0) for r, c in cells)
+        grid, block = extract_cells(sc[GRID_Y:GRID_Y + GRID_H, GRID_X:GRID_X + GRID_W])
+        lit = sum(int(block[r][c]) for r, c in cells)  # un texte par-dessus ne fait pas attendre
         ready.why["ok" if not lit else f"{lit} visee(s) encore pleine(s)"] += 1
         ready.looks += 1
         if lit and ready.looks in (2, 5) and expect is not None:

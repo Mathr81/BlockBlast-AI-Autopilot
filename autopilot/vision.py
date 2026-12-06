@@ -5,7 +5,7 @@ Aucune dépendance aux autres modules autopilot.
 import cv2
 import numpy as np
 from autopilot.config import (
-    GRID_BRIGHTNESS_THRESHOLD, COLOR_DIFF_THRESHOLD, MINI_BLOCK_SIZE,
+    GRID_BRIGHTNESS_THRESHOLD, GRID_BLOCK_MAX_STD, COLOR_DIFF_THRESHOLD, MINI_BLOCK_SIZE,
     GRID_X, GRID_Y, GRID_W, GRID_H,
     SLOT_W, SLOT_H, SLOT_Y, SLOT_X_POSITIONS,
 )
@@ -66,11 +66,13 @@ def game_over_possible(grid):
     return grid is None or not all(fits_anywhere(grid, s) for s in VALID_SHAPES_TUPLES)
 
 
-def extract_grid(grid_img, threshold=GRID_BRIGHTNESS_THRESHOLD):
-    """Analyse de la grille 8x8 par luminosité."""
+def extract_cells(grid_img, threshold=GRID_BRIGHTNESS_THRESHOLD, max_std=GRID_BLOCK_MAX_STD):
+    """Grille 8x8 -> (claire, bloc), booléens. claire : centre de la case lumineux ; bloc : claire
+    et de couleur unie (un texte ou des étincelles par-dessus une case vide sont clairs, pas unis)."""
     h, w, _ = grid_img.shape
     cw, ch = w / 8, h / 8
-    gm = np.zeros((8, 8), dtype=np.int8)
+    lit = np.zeros((8, 8), dtype=bool)
+    block = np.zeros((8, 8), dtype=bool)
     gray = cv2.cvtColor(grid_img, cv2.COLOR_BGR2GRAY)
     for r in range(8):
         for c in range(8):
@@ -79,8 +81,14 @@ def extract_grid(grid_img, threshold=GRID_BRIGHTNESS_THRESHOLD):
             mx, my = int((x2-x1)*0.35), int((y2-y1)*0.35)
             patch = gray[y1+my:y2-my, x1+mx:x2-mx]
             if patch.size > 0 and np.mean(patch) > threshold:
-                gm[r, c] = 1
-    return gm
+                lit[r, c] = True
+                block[r, c] = np.std(patch) < max_std
+    return lit, block
+
+
+def extract_grid(grid_img, threshold=GRID_BRIGHTNESS_THRESHOLD):
+    """Analyse de la grille 8x8 par luminosité."""
+    return extract_cells(grid_img, threshold)[0].astype(np.int8)
 
 
 def extract_shape_from_slot(slot_img,

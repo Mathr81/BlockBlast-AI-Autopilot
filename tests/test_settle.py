@@ -29,12 +29,24 @@ def test_screen_settled_tolerates_only_extra_cells(monkeypatch):
     seen = np.zeros((8, 8), dtype=np.int8); seen[7, :] = 1; seen[3, 3] = 1
     hand = [np.zeros((5, 5), dtype=np.int8)] * 3
     monkeypatch.setattr(ra, "capture_and_extract", lambda sc: (seen, hand, None))
+    monkeypatch.setattr(ra, "extract_cells", lambda img: (seen > 0, seen > 0))
+    sc = np.zeros((2412, 1084, 3), dtype=np.uint8)
     fading = seen.copy(); fading[7, :] = 0  # ligne effacée encore visible à l'écran
-    assert ra.screen_settled(fading, need_hand=False)(None) is None
+    assert ra.screen_settled(fading, need_hand=False)(sc) is None
     r = ra.screen_settled(fading, need_hand=False, allow_extra=True)
-    assert r(None) is not None and r.extra == 8
+    assert r(sc) is not None and r.extra == 8
     missing = fading.copy(); missing[0, 0] = 1  # attendue pleine, vue vide : jamais tolérée
-    assert ra.screen_settled(missing, need_hand=False, allow_extra=True)(None) is None
+    assert ra.screen_settled(missing, need_hand=False, allow_extra=True)(sc) is None
+
+
+def test_text_over_empty_cells_is_neither_extra_nor_missing(monkeypatch):
+    lit = np.zeros((8, 8), dtype=bool); lit[1, 1:7] = True   # « Combo 234 » sur la ligne 1
+    hand = [np.zeros((5, 5), dtype=np.int8)] * 3
+    monkeypatch.setattr(ra, "capture_and_extract", lambda sc: (lit.astype(np.int8), hand, None))
+    monkeypatch.setattr(ra, "extract_cells", lambda img: (lit, np.zeros((8, 8), dtype=bool)))
+    sc = np.zeros((2412, 1084, 3), dtype=np.uint8)
+    r = ra.screen_settled(np.zeros((8, 8)), need_hand=False)  # vérification stricte
+    assert r(sc) is not None and r.extra == 0
 
 
 class _Client:
@@ -53,8 +65,8 @@ def test_smart_sleep_stops_early_once_stable(monkeypatch):
 
 
 def test_targets_free_waits_for_the_target_cells_only(monkeypatch):
-    seen = np.zeros((8, 8), dtype=np.int8); seen[5, :] = 1  # ligne 5 encore allumée (effacement)
-    monkeypatch.setattr(ra, "extract_grid", lambda img: seen)
+    seen = np.zeros((8, 8), dtype=bool); seen[5, :] = True  # ligne 5 encore allumée (effacement)
+    monkeypatch.setattr(ra, "extract_cells", lambda img: (seen, seen))
     sc = np.zeros((2412, 1084, 3), dtype=np.uint8)
     assert ra.targets_free([[1, 1]], 0, 0)(sc) is not None        # cases libres ailleurs : on pose
     r = ra.targets_free([[1], [1]], 4, 3)                          # (4,3) libre, (5,3) encore pleine
@@ -73,3 +85,16 @@ def test_dump_frame_respects_the_budget(monkeypatch, tmp_path):
     assert len(list(d.glob("*.jpg"))) == 1
     rec = json.loads((d / "index.jsonl").read_text(encoding="utf-8"))
     assert rec["tag"] == "pose" and rec["expect"][0] == "00000000"
+
+
+def test_extract_cells_tells_text_from_blocks():
+    from autopilot.vision import extract_cells
+    img = np.full((800, 800, 3), 40, dtype=np.uint8)          # fond sombre, cases de 100 px
+    img[0:100, 0:100] = (0, 200, 230)                         # (0,0) bloc jaune uni
+    img[0:100, 100:200:10] = 255                              # (0,1) traits blancs : texte
+    img[0:100, 101:200:10] = 255; img[0:100, 102:200:10] = 255
+    img[0:100, 103:200:10] = 255; img[0:100, 104:200:10] = 255
+    lit, block = extract_cells(img)
+    assert lit[0, 0] and block[0, 0]
+    assert lit[0, 1] and not block[0, 1]
+    assert not lit[5, 5] and not block[5, 5]
