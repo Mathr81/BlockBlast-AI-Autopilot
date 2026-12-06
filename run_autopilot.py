@@ -313,9 +313,27 @@ def toggle_theme(env):
     env.renderer.toggle_theme(); env.render()
 
 
-def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None):
-    """Attend en surveillant Revive et les touches Pygame."""
+def screen_settled(expect_grid, need_hand):
+    """Renvoie ready(sc) : une clé de l'écran s'il montre la grille attendue (et une main complète
+    et valide si need_hand), sinon None. Animations finies = même clé sur plusieurs images."""
+    expect = np.asarray(expect_grid, dtype=np.int8)
+
+    def ready(sc):
+        grid, shapes, _ = capture_and_extract(sc)
+        if not np.array_equal(grid, expect):
+            return None
+        if need_hand and not (all(np.any(x) for x in shapes) and shapes_are_valid(shapes)):
+            return None
+        return b"".join(np.asarray(x, dtype=np.int8).tobytes() for x in shapes)
+    return ready
+
+
+def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None,
+                ready=None, min_delay=0.3, stable=3):
+    """Attend en surveillant Revive et les touches Pygame. Avec ready : s'arrête avant `delay`
+    dès que ready(image) renvoie la même clé non nulle sur `stable` images de suite."""
     start = time.perf_counter()
+    last_key, same = None, 0
     while time.perf_counter() - start < delay:
         if use_pygame:
             for ev in pygame.event.get():
@@ -331,7 +349,13 @@ def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None)
             if check_revive(sc) and game_over_possible(grid):
                 logging.info("[REVIVE] Detecte pendant l'attente !")
                 handle_revive(client); log_revive_pause(); return "REVIVED"
-        time.sleep(0.15)
+            if ready is not None and time.perf_counter() - start >= min_delay:
+                key = ready(sc)
+                same = same + 1 if key is not None and key == last_key else (1 if key is not None else 0)
+                last_key = key
+                if same >= stable:
+                    return "NORMAL"
+        time.sleep(0.08 if ready is not None else 0.15)
     return "NORMAL"
 
 
@@ -519,7 +543,11 @@ def main():
                 delay = (ANIMATION_DELAY_ALL_CLEAR if last_had_all_clear
                          else ANIMATION_DELAY_CLEARED if last_had_clears
                          else ANIMATION_DELAY_NORMAL)
-                res = smart_sleep(client, delay, agent_name, use_pygame, persisted_grid, env)
+                # Fin anticipée si la grille prévue et une nouvelle main complète sont stables
+                # (pas si des pièces restent en main : la main ne sera pas renouvelée)
+                ready = (screen_settled(persisted_grid, need_hand=True)
+                         if persisted_grid is not None and not hand_left else None)
+                res = smart_sleep(client, delay, agent_name, use_pygame, persisted_grid, env, ready=ready)
                 if res == "PAUSED": is_paused = True; continue
                 elif res == "REVIVED":
                     is_paused = True; env.reset(); persisted_grid = None
@@ -750,7 +778,9 @@ def main():
 
                 if step < len(planned) - 1:
                     if is_all_clear:  time.sleep(ANIMATION_DELAY_ALL_CLEAR)
-                    elif cleared > 0: time.sleep(0.6)
+                    elif cleared > 0:  # jusqu'à 0,6 s : fin dès que la grille effacée est stable
+                        smart_sleep(client, 0.6, agent_name, False, sim_grid, None,
+                                    ready=screen_settled(sim_grid, need_hand=False), min_delay=0.15, stable=2)
                     else:             time.sleep(SHORT_INTER_MOVE_DELAY)
 
             mslc = mslc_sim
