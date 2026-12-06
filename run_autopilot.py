@@ -16,7 +16,7 @@ Structure du projet :
         master_tactician_agent.py  ← Agent principal (heuristiques, évaluation)
 """
 import argparse
-from collections import deque
+from collections import Counter, deque
 import glob
 import json
 import os
@@ -320,11 +320,19 @@ def screen_settled(expect_grid, need_hand):
 
     def ready(sc):
         grid, shapes, _ = capture_and_extract(sc)
-        if not np.array_equal(grid, expect):
+        diff = int(np.sum(grid != expect))
+        if diff:
+            ready.why[f"grille {diff} case(s) differente(s)"] += 1
             return None
-        if need_hand and not (all(np.any(x) for x in shapes) and shapes_are_valid(shapes)):
+        if need_hand and not all(np.any(x) for x in shapes):
+            ready.why["main incomplete"] += 1
             return None
+        if need_hand and not shapes_are_valid(shapes):
+            ready.why["piece invalide"] += 1
+            return None
+        ready.why["ok"] += 1
         return b"".join(np.asarray(x, dtype=np.int8).tobytes() for x in shapes)
+    ready.why = Counter()  # pour le log de dev : pourquoi l'écran n'était pas prêt
     return ready
 
 
@@ -547,7 +555,10 @@ def main():
                 # (pas si des pièces restent en main : la main ne sera pas renouvelée)
                 ready = (screen_settled(persisted_grid, need_hand=True)
                          if persisted_grid is not None and not hand_left else None)
+                t_wait = time.perf_counter()
                 res = smart_sleep(client, delay, agent_name, use_pygame, persisted_grid, env, ready=ready)
+                logging.info(f"[ATTENTE] {time.perf_counter() - t_wait:.2f}s / {delay:.1f}s max"
+                             + (f" | images: {dict(ready.why)}" if ready is not None else " | sans lecture"))
                 if res == "PAUSED": is_paused = True; continue
                 elif res == "REVIVED":
                     is_paused = True; env.reset(); persisted_grid = None
@@ -779,8 +790,11 @@ def main():
                 if step < len(planned) - 1:
                     if is_all_clear:  time.sleep(ANIMATION_DELAY_ALL_CLEAR)
                     elif cleared > 0:  # jusqu'à 0,6 s : fin dès que la grille effacée est stable
+                        t_wait, rd = time.perf_counter(), screen_settled(sim_grid, need_hand=False)
                         smart_sleep(client, 0.6, agent_name, False, sim_grid, None,
-                                    ready=screen_settled(sim_grid, need_hand=False), min_delay=0.15, stable=2)
+                                    ready=rd, min_delay=0.15, stable=2)
+                        logging.info(f"  [ATTENTE efface] {time.perf_counter() - t_wait:.2f}s / 0.6s"
+                                     f" | images: {dict(rd.why)}")
                     else:             time.sleep(SHORT_INTER_MOVE_DELAY)
 
             mslc = mslc_sim
