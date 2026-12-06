@@ -347,6 +347,26 @@ def screen_settled(expect_grid, need_hand, allow_extra=False):
     return ready
 
 
+# Après un effacement, la pièce suivante n'est posée que lorsque ses cases cibles paraissent
+# vides à l'écran (animation d'effacement finie là où elle va), au plus tard ce délai après
+# l'effacement. Avant : 0,6 s à l'aveugle (une pose refusée au tour 313 du 6/12, partie perdue).
+CLEAR_SETTLE_MAX = 1.5
+
+
+def targets_free(form, row, col):
+    """ready(sc) pour smart_sleep : une clé quand toutes les cases où la pièce va être posée
+    paraissent vides à l'écran, sinon None."""
+    cells = [(row + i, col + j) for i, r in enumerate(form) for j, v in enumerate(r) if v]
+
+    def ready(sc):
+        grid = extract_grid(sc[GRID_Y:GRID_Y + GRID_H, GRID_X:GRID_X + GRID_W])
+        lit = sum(int(grid[r][c] > 0) for r, c in cells)
+        ready.why["ok" if not lit else f"{lit} visee(s) encore pleine(s)"] += 1
+        return None if lit else b"ok"
+    ready.why = Counter()
+    return ready
+
+
 def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None,
                 ready=None, min_delay=0.3, stable=2):
     """Attend en surveillant Revive et les touches Pygame. Avec ready : s'arrête avant `delay`
@@ -444,6 +464,8 @@ def main():
     session_start = time.perf_counter()
     turn = 0; persisted_grid = None; manual_rescan = False; is_paused = False
     last_had_clears = False; last_had_all_clear = False
+    last_clear_t = None       # instant du dernier efface (attente avant la pose suivante)
+    moved_this_run = False    # aucun clic de menu une fois la partie jouée par ce lancement
     current_combo = 0  # cumul de LIGNES effacees consecutivement (+=cleared par piece)
     mslc = 0           # blocs poses sans effacer, transmis entre tours
     max_combo = 0; total_clearings = 0
@@ -604,8 +626,11 @@ def main():
                     # ce fond est l'écran « Best Score / Game Over », pas un skin -> aucun clic
                     if hand_left and persisted_grid is not None:
                         game_ended = True; break
-                    if skin_reset_done:  # déjà tenté : écran inconnu (fin de partie, pub...) -> pas de clics à l'aveugle
-                        logging.warning("[!] Ecran inattendu (fond different) : pause. Reprenez avec ESPACE/P.")
+                    # En pleine partie, un fond inattendu est presque toujours l'écran de fin (ou une pub) :
+                    # les clics du reset de skin y ont lancé une nouvelle partie (6/12) -> aucun clic
+                    if skin_reset_done or moved_this_run:
+                        logging.warning("[!] Ecran inattendu (fond different) : pause, aucun clic. "
+                                        "Reprenez avec ESPACE/P.")
                         notify_ad_detected(turn, _encode_jpg(screenshot))
                         is_paused = True; break
                     logging.info("[!] Skin alternatif -> reset (une seule tentative).")
@@ -764,10 +789,18 @@ def main():
                                            preview_data=(form, row, col, shape_idx))
                     env.render()
                 if PREVIEW_DELAY > 0: time.sleep(PREVIEW_DELAY)
+                if last_clear_t is not None and time.perf_counter() - last_clear_t < CLEAR_SETTLE_MAX:
+                    t_wait, rd = time.perf_counter(), targets_free(form, row, col)
+                    smart_sleep(client, last_clear_t + CLEAR_SETTLE_MAX - t_wait, agent_name, False,
+                                sim_grid, None, ready=rd, min_delay=0.0, stable=2)
+                    logging.info(f"  [ATTENTE pose] {time.perf_counter() - t_wait:.2f}s"
+                                 f" ({time.perf_counter() - last_clear_t:.2f}s apres l'efface)"
+                                 f" | images: {dict(rd.why)}")
 
                 logging.info(f"  -> {step+1}/{len(planned)}: "
                              f"Slot{shape_idx+1}->({row},{col}) MSLC_sim={mslc_sim}")
                 execute_move(client, shape_idx, row, col, form, shape_centers)
+                moved_this_run = True
 
                 sim_grid, cleared = simulate_local_placement(sim_grid, form, row, col)
                 turn_rec["cleared"].append(cleared)
@@ -776,6 +809,7 @@ def main():
                 score_est += int(np.sum(np.array(form) > 0))
                 hud_msg = None
                 if cleared > 0:
+                    last_clear_t = time.perf_counter()
                     mslc_sim = 0; turn_had_clears = True; clear_moves += 1
                     current_combo += cleared
                     total_clearings += cleared
@@ -808,15 +842,9 @@ def main():
                 if use_pygame:
                     sync_virtual_env_state(env, sim_grid, shapes); env.render()
 
-                if step < len(planned) - 1:
+                if step < len(planned) - 1:  # après un efface simple : voir [ATTENTE pose] plus haut
                     if is_all_clear:  time.sleep(ANIMATION_DELAY_ALL_CLEAR)
-                    elif cleared > 0:  # jusqu'à 0,6 s : fin dès que la grille effacée est stable
-                        t_wait, rd = time.perf_counter(), screen_settled(sim_grid, need_hand=False)
-                        smart_sleep(client, 0.6, agent_name, False, sim_grid, None,
-                                    ready=rd, min_delay=0.15, stable=2)
-                        logging.info(f"  [ATTENTE efface] {time.perf_counter() - t_wait:.2f}s / 0.6s"
-                                     f" | images: {dict(rd.why)}")
-                    else:             time.sleep(SHORT_INTER_MOVE_DELAY)
+                    elif cleared == 0: time.sleep(SHORT_INTER_MOVE_DELAY)
 
             mslc = mslc_sim
             if current_combo > 0 and len(planned) == 3 and not any(turn_rec["cleared"]):

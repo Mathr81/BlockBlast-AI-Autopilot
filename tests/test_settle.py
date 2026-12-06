@@ -50,3 +50,12 @@ def test_smart_sleep_stops_early_once_stable(monkeypatch):
     t0 = time.perf_counter()
     ra.smart_sleep(client, 0.5, "x", False, ready=lambda sc: None, min_delay=0.1)
     assert time.perf_counter() - t0 >= 0.5  # jamais stable : attente complète
+
+
+def test_targets_free_waits_for_the_target_cells_only(monkeypatch):
+    seen = np.zeros((8, 8), dtype=np.int8); seen[5, :] = 1  # ligne 5 encore allumée (effacement)
+    monkeypatch.setattr(ra, "extract_grid", lambda img: seen)
+    sc = np.zeros((2412, 1084, 3), dtype=np.uint8)
+    assert ra.targets_free([[1, 1]], 0, 0)(sc) is not None        # cases libres ailleurs : on pose
+    r = ra.targets_free([[1], [1]], 4, 3)                          # (4,3) libre, (5,3) encore pleine
+    assert r(sc) is None and r.why == {"1 visee(s) encore pleine(s)": 1}
