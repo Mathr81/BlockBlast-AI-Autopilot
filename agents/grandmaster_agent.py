@@ -57,6 +57,7 @@ WEIGHTS = {
     "near6":         1.57,    # ligne/colonne à 6/8
     # Expectimax
     "death":       400.0,    # pénalité si un triplet tiré ne peut pas être joué
+    "death_lvl":     0.0,    # + par point de combo : mourir à combo 470 coûte bien plus qu'à 10
     "la_min_filled": 12,     # expectimax seulement si la grille a au moins ce nb de cases pleines
     "la_top":         8,     # nb de fins de tour départagées par expectimax
     "la_samples":    10,     # nb de triplets aléatoires tirés par candidat
@@ -429,7 +430,7 @@ class GrandmasterAgent:
             trio = sample_hand(rng, W.get("dist", "uniform"))
             for i, (_, _, _, g, cb, ms) in enumerate(cands):
                 sub, placed = search_turn(g, trio, cb, ms, W, beam=40, top=8)
-                totals[i] += sub[0][0] if placed == 3 else -W["death"]
+                totals[i] += sub[0][0] if placed == 3 else -W["death"] - W["death_lvl"] * cb
             n += 1
             if time.perf_counter() - t0 > W["la_budget_s"]:
                 break

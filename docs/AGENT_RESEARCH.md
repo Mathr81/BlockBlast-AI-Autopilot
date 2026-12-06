@@ -404,3 +404,19 @@ TD sur beaucoup plus d'états, réseau convolutif, cible relative entre candidat
 lent ; le GPU n'accélère pas la recherche de l'agent, qui est du Python séquentiel).
 
 **Décision (6/12)** : les mondes uniformes ne sont pas mesurés ; les mondes réalistes, ceux que l'agent affronte sur le téléphone, suffisent. L'agent 7 (Grand Maître v2) devient l'agent recommandé du menu.
+
+### Malus de mort croissant avec le combo (6/12)
+
+Partie réelle du 6/12 (agent 7, 434 tours, 11,10 M, record) : mort sur un 3x3 à combo 478. Au tour 433, le coup choisi
+laissait ~1,8 % de mort à la main suivante, un autre presque aussi bien noté 0,5 % ; 10 triplets d'expectimax ne voient
+pas cet écart, et le malus de mort ne dépend pas du combo. Nouveau poids `death_lvl` (0 par défaut, sans effet).
+
+Monde réaliste (pièces réelles, aide 0,86, casse de main 0,75), 96 parties, **600 tours**, graines 777000 :
+
+| Agent | tours moy | morts | médiane | moyenne | ms/tour |
+|---|---|---|---|---|---|
+| v2 | 464 | 40 | 25,17 M | 23,70 M | 378 |
+| v2 + death_lvl 20, la_samples 30 | 518 | 28 | 23,15 M | 24,41 M | 851 |
+
+Survie nettement meilleure, moyenne +3 %, mais médiane −8 % et réflexion ×2,3 : non adopté. À essayer : death_lvl
+seul avec la_samples 10.
