@@ -596,9 +596,10 @@ def main():
                 logging.info(f"[ATTENTE] {time.perf_counter() - t_wait:.2f}s / {delay:.1f}s max"
                              + (" (verif. complete)" if strict else "")
                              + (f" | images: {dict(ready.why)}" if ready is not None else " | sans lecture"))
-                # Parti avant la fin des animations : l'écran montre encore des cases en trop,
-                # la grille prévue (dont toutes les cases pleines ont été vues) fait foi
-                keep_predicted = res == "READY" and ready.extra > 0
+                # Parti avant la fin des animations : la grille prévue (dont toutes les cases pleines
+                # ont été vues) fait foi. Ne pas relire la grille sur une autre image : un texte de
+                # combo y a ajouté 6 cases fantômes, sous le seuil de dérive (tour 5 du 6/12, 16:57)
+                keep_predicted = res == "READY"
                 if res == "PAUSED": is_paused = True; continue
                 elif res == "REVIVED":
                     is_paused = True; env.reset(); persisted_grid = None
@@ -663,7 +664,7 @@ def main():
 
             if should_scan and keep_predicted:
                 grid = persisted_grid; manual_rescan = False
-                logging.info(f"[*] Grille prevue gardee ({ready.extra} case(s) en trop a l'ecran : animation).")
+                logging.info(f"[*] Grille prevue gardee ({ready.extra} case(s) en trop a l'ecran).")
             elif should_scan:
                 grid_crop = screenshot[GRID_Y:GRID_Y+GRID_H, GRID_X:GRID_X+GRID_W]
                 grid = extract_grid(grid_crop)
