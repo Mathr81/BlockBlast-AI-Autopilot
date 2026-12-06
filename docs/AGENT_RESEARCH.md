@@ -402,3 +402,5 @@ TD sur beaucoup plus d'états, réseau convolutif, cible relative entre candidat
 (distillation de l'expectimax), augmentation de données.
 `colab/train_from_scratch.ipynb` : même chose, mais génère les parties sur le CPU de Colab (2 cœurs :
 lent ; le GPU n'accélère pas la recherche de l'agent, qui est du Python séquentiel).
+
+**Décision (6/12)** : les mondes uniformes ne sont pas mesurés ; les mondes réalistes, ceux que l'agent affronte sur le téléphone, suffisent. L'agent 7 (Grand Maître v2) devient l'agent recommandé du menu.

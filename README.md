@@ -111,7 +111,8 @@ rebuilds combo / MSLC from the latest log. Unplugging while it runs also stops i
 3. Agent Hybride AlphaZero
 4. Agent Elite DFS
 5. Agent Tacticien v8
-6. Agent Grand Maitre  [RECOMMANDE]
+6. Agent Grand Maitre
+7. Agent Grand Maitre v2 (pieces reelles)  [RECOMMANDE]
 ============================================================
 ```
 

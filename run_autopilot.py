@@ -134,8 +134,8 @@ def parse_args():
     p = argparse.ArgumentParser(description="Block Blast Autopilot")
     p.add_argument("--agent", type=int, choices=range(1, 8), metavar="1-7",
                    help="Agent (1=Heuristique, 2=Monte Carlo, 3=AlphaZero, "
-                        "4=Elite DFS, 5=Tacticien, 6=Grand Maitre [recommande], "
-                        "7=Grand Maitre v2)")
+                        "4=Elite DFS, 5=Tacticien, 6=Grand Maitre, "
+                        "7=Grand Maitre v2 [recommande])")
     p.add_argument("--no-pygame", dest="no_pygame", action="store_true",
                    help="Desactiver la fenetre Pygame")
     p.add_argument("--speed", choices=["fast", "normal", "slow"], default=None,
@@ -231,8 +231,8 @@ def select_agent(agent_id: int | None = None):
     print("3. Agent Hybride AlphaZero")
     print("4. Agent Elite DFS")
     print("5. Agent Tacticien v8")
-    print("6. Agent Grand Maitre  [RECOMMANDE]")
-    print("7. Agent Grand Maitre v2 (pieces reelles)")
+    print("6. Agent Grand Maitre")
+    print("7. Agent Grand Maitre v2 (pieces reelles)  [RECOMMANDE]")
     print("=" * 60)
     ppo = os.path.join(SCRIPT_DIR, "agents", "models", "final_masked_ppo_model.zip")
 
