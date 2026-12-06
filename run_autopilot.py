@@ -40,7 +40,7 @@ from autopilot.config import (
     PREVIEW_DELAY, DELAY_AFTER_SWIPE, SHORT_INTER_MOVE_DELAY,
     GRID_X, GRID_Y, GRID_W, GRID_H,
     ANDROID_COMBO_WINDOW,
-    GRID_VALIDATION_MAX_MISMATCH, PYGAME_DARK_MODE,
+    GRID_VALIDATION_MAX_MISMATCH, GRID_FULL_CHECK_EVERY, PYGAME_DARK_MODE,
 )
 from autopilot.vision import (
     capture_and_extract, shapes_are_valid,
@@ -313,16 +313,22 @@ def toggle_theme(env):
     env.renderer.toggle_theme(); env.render()
 
 
-def screen_settled(expect_grid, need_hand):
+def screen_settled(expect_grid, need_hand, allow_extra=False):
     """Renvoie ready(sc) : une clé de l'écran s'il montre la grille attendue (et une main complète
-    et valide si need_hand), sinon None. Animations finies = même clé sur plusieurs images."""
-    expect = np.asarray(expect_grid, dtype=np.int8)
+    et valide si need_hand), sinon None. Animations finies = même clé sur plusieurs images.
+    allow_extra : des cases vides vues pleines (effacement en cours, texte du score par-dessus)
+    sont tolérées ; une case attendue pleine vue vide ne l'est jamais."""
+    expect = np.asarray(expect_grid, dtype=np.int8) > 0
 
     def ready(sc):
         grid, shapes, _ = capture_and_extract(sc)
-        diff = int(np.sum(grid != expect))
-        if diff:
-            ready.why[f"grille {diff} case(s) differente(s)"] += 1
+        seen = np.asarray(grid) > 0
+        missing, extra = int(np.sum(expect & ~seen)), int(np.sum(seen & ~expect))
+        if missing:
+            ready.why[f"{missing} manquante(s)"] += 1
+            return None
+        if extra and not allow_extra:
+            ready.why[f"{extra} en trop"] += 1
             return None
         if need_hand and not all(np.any(x) for x in shapes):
             ready.why["main incomplete"] += 1
@@ -330,16 +336,21 @@ def screen_settled(expect_grid, need_hand):
         if need_hand and not shapes_are_valid(shapes):
             ready.why["piece invalide"] += 1
             return None
-        ready.why["ok"] += 1
-        return b"".join(np.asarray(x, dtype=np.int8).tobytes() for x in shapes)
+        key = b"".join(np.asarray(x, dtype=np.int8).tobytes() for x in shapes)
+        ready.why["ok" if not extra else f"ok ({extra} en trop)"] += 1
+        if ready.key is not None and key != ready.key:
+            ready.why["main qui bouge"] += 1
+        ready.key, ready.extra = key, extra
+        return key
     ready.why = Counter()  # pour le log de dev : pourquoi l'écran n'était pas prêt
+    ready.key, ready.extra = None, 0
     return ready
 
 
 def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None,
-                ready=None, min_delay=0.3, stable=3):
+                ready=None, min_delay=0.3, stable=2):
     """Attend en surveillant Revive et les touches Pygame. Avec ready : s'arrête avant `delay`
-    dès que ready(image) renvoie la même clé non nulle sur `stable` images de suite."""
+    dès que ready(image) renvoie la même clé non nulle sur `stable` images de suite ("READY")."""
     start = time.perf_counter()
     last_key, same = None, 0
     while time.perf_counter() - start < delay:
@@ -362,7 +373,7 @@ def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None,
                 same = same + 1 if key is not None and key == last_key else (1 if key is not None else 0)
                 last_key = key
                 if same >= stable:
-                    return "NORMAL"
+                    return "READY"
         time.sleep(0.08 if ready is not None else 0.15)
     return "NORMAL"
 
@@ -547,18 +558,25 @@ def main():
                            (GRID_RESCAN_FREQUENCY > 0 and turn > 0
                             and turn % GRID_RESCAN_FREQUENCY == 0))
 
+            keep_predicted = False
             if should_scan and turn > 0:
                 delay = (ANIMATION_DELAY_ALL_CLEAR if last_had_all_clear
                          else ANIMATION_DELAY_CLEARED if last_had_clears
                          else ANIMATION_DELAY_NORMAL)
                 # Fin anticipée si la grille prévue et une nouvelle main complète sont stables
                 # (pas si des pièces restent en main : la main ne sera pas renouvelée)
-                ready = (screen_settled(persisted_grid, need_hand=True)
+                strict = (manual_rescan or last_had_all_clear
+                          or (GRID_FULL_CHECK_EVERY > 0 and turn % GRID_FULL_CHECK_EVERY == 0))
+                ready = (screen_settled(persisted_grid, need_hand=True, allow_extra=not strict)
                          if persisted_grid is not None and not hand_left else None)
                 t_wait = time.perf_counter()
                 res = smart_sleep(client, delay, agent_name, use_pygame, persisted_grid, env, ready=ready)
                 logging.info(f"[ATTENTE] {time.perf_counter() - t_wait:.2f}s / {delay:.1f}s max"
+                             + (" (verif. complete)" if strict else "")
                              + (f" | images: {dict(ready.why)}" if ready is not None else " | sans lecture"))
+                # Parti avant la fin des animations : l'écran montre encore des cases en trop,
+                # la grille prévue (dont toutes les cases pleines ont été vues) fait foi
+                keep_predicted = res == "READY" and ready.extra > 0
                 if res == "PAUSED": is_paused = True; continue
                 elif res == "REVIVED":
                     is_paused = True; env.reset(); persisted_grid = None
@@ -618,7 +636,10 @@ def main():
                 logging.info("[*] Attente distribution valide..."); time.sleep(0.5); continue
             consecutive_detection_failures = 0; skin_reset_done = False
 
-            if should_scan:
+            if should_scan and keep_predicted:
+                grid = persisted_grid; manual_rescan = False
+                logging.info(f"[*] Grille prevue gardee ({ready.extra} case(s) en trop a l'ecran : animation).")
+            elif should_scan:
                 grid_crop = screenshot[GRID_Y:GRID_Y+GRID_H, GRID_X:GRID_X+GRID_W]
                 grid = extract_grid(grid_crop)
                 # ── Validation de cohérence grille ────────────────────────────

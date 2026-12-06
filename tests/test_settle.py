@@ -25,6 +25,18 @@ def test_screen_settled_needs_the_expected_grid():
     assert ra.screen_settled(other, need_hand=False)(sc) is None
 
 
+def test_screen_settled_tolerates_only_extra_cells(monkeypatch):
+    seen = np.zeros((8, 8), dtype=np.int8); seen[7, :] = 1; seen[3, 3] = 1
+    hand = [np.zeros((5, 5), dtype=np.int8)] * 3
+    monkeypatch.setattr(ra, "capture_and_extract", lambda sc: (seen, hand, None))
+    fading = seen.copy(); fading[7, :] = 0  # ligne effacée encore visible à l'écran
+    assert ra.screen_settled(fading, need_hand=False)(None) is None
+    r = ra.screen_settled(fading, need_hand=False, allow_extra=True)
+    assert r(None) is not None and r.extra == 8
+    missing = fading.copy(); missing[0, 0] = 1  # attendue pleine, vue vide : jamais tolérée
+    assert ra.screen_settled(missing, need_hand=False, allow_extra=True)(None) is None
+
+
 class _Client:
     last_frame = None
 
@@ -33,7 +45,7 @@ def test_smart_sleep_stops_early_once_stable(monkeypatch):
     client = _Client(); client.last_frame = _screen()
     monkeypatch.setattr(ra, "check_revive", lambda sc: False)
     t0 = time.perf_counter()
-    assert ra.smart_sleep(client, 3.0, "x", False, ready=lambda sc: b"k", min_delay=0.1) == "NORMAL"
+    assert ra.smart_sleep(client, 3.0, "x", False, ready=lambda sc: b"k", min_delay=0.1) == "READY"
     assert time.perf_counter() - t0 < 1.0
     t0 = time.perf_counter()
     ra.smart_sleep(client, 0.5, "x", False, ready=lambda sc: None, min_delay=0.1)

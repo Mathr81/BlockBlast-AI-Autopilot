@@ -113,3 +113,7 @@ AGENT_COMBO_WINDOW = 4
 # automatiquement (0 = désactiver la validation).
 # =====================================================================
 GRID_VALIDATION_MAX_MISMATCH = 8  # cellules sur 64
+# Entre deux tours, le bot repart dès que la nouvelle main est stable, même si des cases
+# vides paraissent encore pleines (effacement, texte du score) : il garde alors la grille
+# prévue. Tous les N tours, il attend quand même que l'écran colle exactement.
+GRID_FULL_CHECK_EVERY = 10
