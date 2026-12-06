@@ -59,3 +59,17 @@ def test_targets_free_waits_for_the_target_cells_only(monkeypatch):
     assert ra.targets_free([[1, 1]], 0, 0)(sc) is not None        # cases libres ailleurs : on pose
     r = ra.targets_free([[1], [1]], 4, 3)                          # (4,3) libre, (5,3) encore pleine
     assert r(sc) is None and r.why == {"1 visee(s) encore pleine(s)": 1}
+
+
+def test_dump_frame_respects_the_budget(monkeypatch, tmp_path):
+    import json
+    monkeypatch.setattr(ra, "SCRIPT_DIR", str(tmp_path))
+    monkeypatch.setitem(ra.DUMP, "left", 1)
+    sc = np.zeros((2412, 1084, 3), dtype=np.uint8)
+    g = np.zeros((8, 8), dtype=np.int8)
+    ra.dump_frame(sc, g, g, "pose", lit=1)
+    ra.dump_frame(sc, g, g, "pose", lit=1)  # budget épuisé : rien
+    d = tmp_path / ra.LOG_DIR / f"frames_{ra.RUN_ID}"
+    assert len(list(d.glob("*.jpg"))) == 1
+    rec = json.loads((d / "index.jsonl").read_text(encoding="utf-8"))
+    assert rec["tag"] == "pose" and rec["expect"][0] == "00000000"

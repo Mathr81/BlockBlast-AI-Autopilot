@@ -142,6 +142,9 @@ def parse_args():
                    help="Preset timing : fast=animations reduites, slow=securise")
     p.add_argument("--resume", action="store_true",
                    help="Reprendre la partie sauvegardee (combo, MSLC, stats, graphiques)")
+    p.add_argument("--dump-frames", type=int, default=0, metavar="N",
+                   help="Dev : enregistre N images de la grille prises pendant les attentes "
+                        "(logs/frames_*), pour regler la vision")
     return p.parse_args()
 
 
@@ -313,6 +316,24 @@ def toggle_theme(env):
     env.renderer.toggle_theme(); env.render()
 
 
+DUMP = {"left": 0, "n": 0}  # --dump-frames
+
+
+def dump_frame(sc, expect, seen, tag, **info):
+    """Dev (--dump-frames N) : enregistre la grille vue pendant une attente + ce qui était attendu."""
+    if DUMP["left"] <= 0:
+        return
+    DUMP["left"] -= 1; DUMP["n"] += 1
+    d = os.path.join(SCRIPT_DIR, LOG_DIR, f"frames_{RUN_ID}")
+    os.makedirs(d, exist_ok=True)
+    name = f"{DUMP['n']:03d}_{tag}.jpg"
+    cv2.imwrite(os.path.join(d, name), sc[GRID_Y:GRID_Y + GRID_H, GRID_X:GRID_X + GRID_W],
+                [cv2.IMWRITE_JPEG_QUALITY, 92])
+    rows = lambda g: ["".join(str(int(v > 0)) for v in r) for r in np.asarray(g)]
+    with open(os.path.join(d, "index.jsonl"), "a", encoding="utf-8") as f:
+        f.write(json.dumps(dict(file=name, tag=tag, expect=rows(expect), seen=rows(seen), **info)) + "\n")
+
+
 def screen_settled(expect_grid, need_hand, allow_extra=False):
     """Renvoie ready(sc) : une clé de l'écran s'il montre la grille attendue (et une main complète
     et valide si need_hand), sinon None. Animations finies = même clé sur plusieurs images.
@@ -324,6 +345,9 @@ def screen_settled(expect_grid, need_hand, allow_extra=False):
         grid, shapes, _ = capture_and_extract(sc)
         seen = np.asarray(grid) > 0
         missing, extra = int(np.sum(expect & ~seen)), int(np.sum(seen & ~expect))
+        ready.looks += 1
+        if (missing or extra) and ready.looks in (2, 4):
+            dump_frame(sc, expect, seen, "tour", look=ready.looks, missing=missing, extra=extra)
         if missing:
             ready.why[f"{missing} manquante(s)"] += 1
             return None
@@ -343,7 +367,7 @@ def screen_settled(expect_grid, need_hand, allow_extra=False):
         ready.key, ready.extra = key, extra
         return key
     ready.why = Counter()  # pour le log de dev : pourquoi l'écran n'était pas prêt
-    ready.key, ready.extra = None, 0
+    ready.key, ready.extra, ready.looks = None, 0, 0
     return ready
 
 
@@ -353,7 +377,7 @@ def screen_settled(expect_grid, need_hand, allow_extra=False):
 CLEAR_SETTLE_MAX = 1.5
 
 
-def targets_free(form, row, col):
+def targets_free(form, row, col, expect=None):
     """ready(sc) pour smart_sleep : une clé quand toutes les cases où la pièce va être posée
     paraissent vides à l'écran, sinon None."""
     cells = [(row + i, col + j) for i, r in enumerate(form) for j, v in enumerate(r) if v]
@@ -362,8 +386,12 @@ def targets_free(form, row, col):
         grid = extract_grid(sc[GRID_Y:GRID_Y + GRID_H, GRID_X:GRID_X + GRID_W])
         lit = sum(int(grid[r][c] > 0) for r, c in cells)
         ready.why["ok" if not lit else f"{lit} visee(s) encore pleine(s)"] += 1
+        ready.looks += 1
+        if lit and ready.looks in (2, 5) and expect is not None:
+            dump_frame(sc, expect, grid, "pose", look=ready.looks, lit=lit, targets=cells)
         return None if lit else b"ok"
     ready.why = Counter()
+    ready.looks = 0
     return ready
 
 
@@ -416,6 +444,7 @@ def main():
 
     if args.speed:
         _apply_speed(args.speed)
+    DUMP["left"] = max(0, args.dump_frames)
 
     agent, agent_name = select_agent(args.agent)
     use_pygame = not args.no_pygame
@@ -791,7 +820,7 @@ def main():
                     env.render()
                 if PREVIEW_DELAY > 0: time.sleep(PREVIEW_DELAY)
                 if last_clear_t is not None and time.perf_counter() - last_clear_t < CLEAR_SETTLE_MAX:
-                    t_wait, rd = time.perf_counter(), targets_free(form, row, col)
+                    t_wait, rd = time.perf_counter(), targets_free(form, row, col, sim_grid)
                     smart_sleep(client, last_clear_t + CLEAR_SETTLE_MAX - t_wait, agent_name, False,
                                 sim_grid, None, ready=rd, min_delay=0.0, stable=2)
                     logging.info(f"  [ATTENTE pose] {time.perf_counter() - t_wait:.2f}s"
