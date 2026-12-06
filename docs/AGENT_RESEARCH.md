@@ -284,6 +284,10 @@ Rafales de captures `screencap` (lecture seule) recoupées avec les journaux :
   « Best Score! » + score + bouton lecture. L'ancien code l'a pris pour un skin (1 série de clics
   dans les réglages, sans effet ici). Désormais : fond inattendu juste après un plan incomplet
   = fin de partie (notification de fin, sauvegarde supprimée, aucun clic).
+- **Écran de fin (6/12, 17 513 015, record)** : même écran violet, bouton orange « rejouer » vers
+  y = 1592..1748 (`tests/fixtures/end_best_score.jpg`). `--auto-restart` le touche et rejoue sans fin
+  (Revive refusé). Les skins sont désormais désactivés une fois pour toutes dans le jeu : le bot ne
+  clique plus jamais dans les réglages.
 - **Faux Revive** : l'animation du All Clear allumait les 2 pixels verts du bouton Revive. Le test
   exige maintenant qu'au moins une pièce du jeu ne rentre plus (`vision.game_over_possible`).
 - Attention au disque : des rafales de PNG plein écran ont rempli C: et arrêté une partie. Garder des

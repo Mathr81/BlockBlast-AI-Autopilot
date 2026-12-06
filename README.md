@@ -84,16 +84,17 @@ python run_autopilot.py
 ### CLI arguments
 
 ```
-python run_autopilot.py [--agent 1-6] [--no-pygame] [--speed fast|normal|slow] [--resume]
+python run_autopilot.py [--agent 1-7] [--no-pygame] [--speed fast|normal|slow] [--resume] [--auto-restart]
 ```
 
 | Argument | Description |
 |----------|-------------|
-| `--agent 1-6` | Skip the interactive menu and load an agent directly |
+| `--agent 1-7` | Skip the interactive menu and load an agent directly |
 | `--no-pygame` | Run without the Pygame visualization window (headless); resume a pause with ENTER |
 | `--speed fast` | Reduced animation delays (~2× faster turns) |
 | `--speed slow` | Extended delays, safer on older/slower devices |
 | `--resume` | Continue the saved game: combo, MSLC, stats and charts (see below) |
+| `--auto-restart` | Endless mode (e.g. overnight): after each game over, taps the replay button and plays a new game, with new logs; Revive is declined. Needs `--agent` |
 
 **Pause a game to use your phone:** close the Pygame window (or Ctrl+C), unplug the phone, use it,
 plug it back in, reopen the Block Blast game, then run `python run_autopilot.py --agent 6 --resume`.

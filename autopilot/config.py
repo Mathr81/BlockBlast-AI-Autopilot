@@ -73,6 +73,14 @@ REVIVE_GREEN_BGR       = [25, 202, 66]
 REVIVE_COLOR_THRESHOLD = 60
 REVIVE_CLICK_X = 540; REVIVE_CLICK_Y = 1370
 
+# Écran de fin (fond violet « Best Score! ») : bouton orange « rejouer » (--auto-restart).
+# Cherché de haut en bas entre ces deux hauteurs ; vu en y = 1592..1748 le 6/12.
+PLAY_BTN_X = 541
+PLAY_BTN_PROBES_X = (330, 760)          # deux points du bouton, de part et d'autre du triangle
+PLAY_BTN_Y_MIN = 1200; PLAY_BTN_Y_MAX = 2300
+PLAY_BTN_BGR = [23, 155, 219]
+PLAY_BTN_THRESHOLD = 45
+
 # =====================================================================
 # PLANIFICATEUR — BEAM WIDTHS
 #

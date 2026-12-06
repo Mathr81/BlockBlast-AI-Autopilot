@@ -51,7 +51,7 @@ from autopilot.planner import (
 )
 from autopilot.score_reader import read_scores
 from autopilot.control import (
-    check_revive, handle_revive, background_changed,
+    check_revive, handle_revive, background_changed, find_play_button, send_tap,
     execute_move,
 )
 from blockblast_game.game_env import BlockGameEnv
@@ -142,10 +142,16 @@ def parse_args():
                    help="Preset timing : fast=animations reduites, slow=securise")
     p.add_argument("--resume", action="store_true",
                    help="Reprendre la partie sauvegardee (combo, MSLC, stats, graphiques)")
+    p.add_argument("--auto-restart", action="store_true",
+                   help="Relance une nouvelle partie apres chaque fin de partie, sans fin "
+                        "(Revive ignore). Demande --agent.")
     p.add_argument("--dump-frames", type=int, default=0, metavar="N",
                    help="Dev : enregistre N images de la grille prises pendant les attentes "
                         "(logs/frames_*), pour regler la vision")
-    return p.parse_args()
+    args = p.parse_args()
+    if args.auto_restart and args.agent is None:
+        p.error("--auto-restart demande --agent (pas de menu entre deux parties)")
+    return args
 
 
 def _apply_speed(speed: str) -> None:
@@ -396,6 +402,27 @@ def targets_free(form, row, col, expect=None):
     return ready
 
 
+AUTO = {"on": False}  # --auto-restart : pas de Revive (pub), relance après chaque fin de partie
+
+
+def play_again(client, timeout=60.0):
+    """Fin de partie (--auto-restart) : touche « rejouer » dès qu'il s'affiche, puis attend le fond
+    de la partie. False si cet écran ne vient pas (Revive bloqué, pub, menu inconnu)."""
+    t0, t_tap = time.perf_counter(), None
+    while time.perf_counter() - t0 < timeout:
+        raw = client.last_frame
+        if raw is not None:
+            sc = cv2.resize(raw, (1084, 2412))
+            if t_tap is not None and not background_changed(sc):
+                return True
+            btn = find_play_button(sc)
+            if btn and (t_tap is None or time.perf_counter() - t_tap > 3.0):  # tap pas pris : encore
+                logging.info(f"[AUTO] Bouton rejouer en {btn} : nouvelle partie.")
+                send_tap(client, *btn); t_tap = time.perf_counter()
+        time.sleep(0.3)
+    return False
+
+
 def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None,
                 ready=None, min_delay=0.3, stable=2):
     """Attend en surveillant Revive et les touches Pygame. Avec ready : s'arrête avant `delay`
@@ -414,7 +441,7 @@ def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None,
         raw = client.last_frame
         if raw is not None:
             sc = cv2.resize(raw, (1084, 2412))
-            if check_revive(sc) and game_over_possible(grid):
+            if not AUTO["on"] and check_revive(sc) and game_over_possible(grid):
                 logging.info("[REVIVE] Detecte pendant l'attente !")
                 handle_revive(client); log_revive_pause(); return "REVIVED"
             if ready is not None and time.perf_counter() - start >= min_delay:
@@ -428,16 +455,23 @@ def smart_sleep(client, delay, agent_name, use_pygame=True, grid=None, env=None,
 
 
 # ── MAIN ─────────────────────────────────────────────────────────────
-def main():
+def main(new_game=False):
+    """Une partie. new_game : partie suivante de --auto-restart (nouveaux journaux, pas de reprise).
+    Renvoie "restart" si une nouvelle partie a été lancée sur le téléphone."""
     global RUN_ID, LOG_FILE_PATH, TURNS_FILE_PATH
     args = parse_args()
-    resume, resume_src = load_resume_state() if args.resume else (None, None)
+    AUTO["on"] = args.auto_restart
+    if new_game:
+        RUN_ID = time.strftime("%Y%m%d_%H%M%S")
+        LOG_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"session_{RUN_ID}.log")
+        TURNS_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"turns_{RUN_ID}.jsonl")
+    resume, resume_src = load_resume_state() if args.resume and not new_game else (None, None)
     if resume and resume.get("run_id"):  # même partie -> on continue les mêmes journaux
         RUN_ID = resume["run_id"]
         LOG_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"session_{RUN_ID}.log")
         TURNS_FILE_PATH = os.path.join(SCRIPT_DIR, LOG_DIR, f"turns_{RUN_ID}.jsonl")
     setup_logger(append=bool(resume))
-    if args.resume and not resume:
+    if args.resume and not resume and not new_game:
         logging.warning(f"[!] Rien a reprendre ({resume_src}) : nouvelle partie.")
     elif not args.resume and os.path.isfile(RESUME_PATH):
         logging.info("[i] Une partie sauvegardee existe : --resume pour la reprendre "
@@ -574,6 +608,18 @@ def main():
             "Combo": (hist["combo"], (230, 140, 30)),
             "Points par tour": (hist["gain"], (60, 170, 90)),
         }
+    def restart_or_stop():
+        """Après une fin de partie : "restart" si --auto-restart a relancé une partie, sinon None."""
+        if not AUTO["on"]:
+            return None
+        if play_again(client):
+            return "restart"
+        logging.error("[AUTO] Ecran de fin sans bouton rejouer reconnu : arret.")
+        raw = client.last_frame
+        notify_ad_detected(turn, _encode_jpg(cv2.resize(raw, (1084, 2412))) if raw is not None else None)
+        return None
+
+    outcome = None  # "restart" : main() rejoue une partie (--auto-restart)
     consecutive_detection_failures = 0
     hand_left = False  # le dernier plan n'a pas pu poser toute la main : fin de partie probable
     game_over_notified = False
@@ -646,6 +692,9 @@ def main():
                 screenshot = cv2.resize(raw, (1084, 2412))
 
                 if check_revive(screenshot) and game_over_possible(persisted_grid):
+                    if AUTO["on"]:  # pas de Revive (pub) en marche sans fin : fin de partie
+                        logging.info("[REVIVE] Ignore (--auto-restart).")
+                        game_ended = True; break
                     logging.info("[REVIVE] Detecte !")
                     notify_revive_detected(turn, _encode_jpg(screenshot))
                     handle_revive(client); is_paused = True; log_revive_pause()
@@ -655,7 +704,8 @@ def main():
                 if background_changed(screenshot):
                     # Une pièce ne rentrait plus et aucun Revive (qui remet persisted_grid à None) :
                     # ce fond est l'écran « Best Score / Game Over »
-                    if hand_left and persisted_grid is not None:
+                    # En marche sans fin, l'écran de fin se reconnaît aussi à son bouton « rejouer »
+                    if (hand_left and persisted_grid is not None) or (AUTO["on"] and find_play_button(screenshot)):
                         game_ended = True; break
                     # Sinon : pub, menu ou fin de partie inattendue -> pause, aucun clic
                     # (des clics de menu y ont lancé une nouvelle partie le 6/12)
@@ -675,6 +725,7 @@ def main():
                 game_over_notified = True
                 if os.path.isfile(RESUME_PATH):
                     os.remove(RESUME_PATH)  # plus rien à reprendre
+                outcome = restart_or_stop()
                 break
             if is_paused: continue
             if not ok:
@@ -791,7 +842,7 @@ def main():
                 if rev_pau: continue
                 if not planned:
                     raw = client.last_frame
-                    if raw is not None and check_revive(cv2.resize(raw, (1084, 2412))):
+                    if not AUTO["on"] and raw is not None and check_revive(cv2.resize(raw, (1084, 2412))):
                         notify_revive_detected(turn, _encode_jpg(cv2.resize(raw, (1084, 2412))))
                         handle_revive(client); is_paused = True; log_revive_pause()
                         env.reset(); persisted_grid = None
@@ -804,6 +855,7 @@ def main():
                     game_over_notified = True
                     if os.path.isfile(RESUME_PATH):
                         os.remove(RESUME_PATH)  # plus rien à reprendre
+                    outcome = restart_or_stop()
                     break
 
             # Un tour réel = une ligne JSON (grille, pièces vues, plan, lignes effacées)
@@ -963,7 +1015,10 @@ def main():
             notify_session_stopped(session_stats(), stop_reason, _encode_jpg(screenshot))
         if 'client' in locals() and client: client.stop()
         env.close()
+    return outcome
 
 
 if __name__ == "__main__":
-    main()
+    new_game = False
+    while main(new_game) == "restart":  # --auto-restart : une partie après l'autre
+        new_game = True

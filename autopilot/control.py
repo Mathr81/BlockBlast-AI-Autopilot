@@ -14,6 +14,7 @@ from autopilot.config import (
     REVIVE_GREEN_BGR, REVIVE_COLOR_THRESHOLD,
     REVIVE_CLICK_X, REVIVE_CLICK_Y,
     BG_CHECK_X, BG_CHECK_Y, EXPECTED_BG_BGR, BG_COLOR_THRESHOLD,
+    PLAY_BTN_X, PLAY_BTN_PROBES_X, PLAY_BTN_Y_MIN, PLAY_BTN_Y_MAX, PLAY_BTN_BGR, PLAY_BTN_THRESHOLD,
 )
 
 _SCREEN_W = 1084
@@ -121,3 +122,15 @@ def background_changed(screenshot):
     return np.linalg.norm(
         px.astype(np.float32) - np.array(EXPECTED_BG_BGR, np.float32)
     ) > BG_COLOR_THRESHOLD
+
+
+def find_play_button(screenshot):
+    """Écran de fin : (x, y) du centre du bouton orange « rejouer », sinon None.
+    Jamais en partie (le fond doit avoir changé : des blocs jaunes ressemblent au bouton)."""
+    if not background_changed(screenshot):
+        return None
+    ref = np.array(PLAY_BTN_BGR, np.float32)
+    ys = [y for y in range(PLAY_BTN_Y_MIN, PLAY_BTN_Y_MAX, 8)
+          if all(np.linalg.norm(screenshot[y, x].astype(np.float32) - ref) < PLAY_BTN_THRESHOLD
+                 for x in PLAY_BTN_PROBES_X)]
+    return (PLAY_BTN_X, int(np.median(ys))) if len(ys) >= 5 else None

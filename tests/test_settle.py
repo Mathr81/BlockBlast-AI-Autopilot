@@ -1,5 +1,6 @@
 import os
 import time
+import types
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -98,3 +99,29 @@ def test_extract_cells_tells_text_from_blocks():
     assert lit[0, 0] and block[0, 0]
     assert lit[0, 1] and not block[0, 1]
     assert not lit[5, 5] and not block[5, 5]
+
+
+def test_find_play_button_on_the_end_screen_only():
+    from autopilot.control import find_play_button
+    end = cv2.resize(cv2.imread(os.path.join(os.path.dirname(__file__), "fixtures", "end_best_score.jpg")),
+                     (1084, 2412))
+    x, y = find_play_button(end)
+    assert x == 541 and 1600 <= y <= 1740
+    assert find_play_button(_screen()) is None  # écran de partie
+
+
+def test_play_again_taps_replay_then_waits_for_the_game(monkeypatch):
+    end = cv2.resize(cv2.imread(os.path.join(os.path.dirname(__file__), "fixtures", "end_best_score.jpg")),
+                     (1084, 2412))
+    client = types.SimpleNamespace(last_frame=end)
+    taps = []
+
+    def tap(c, x, y):
+        taps.append((x, y)); c.last_frame = _screen()  # le jeu repart
+
+    monkeypatch.setattr(ra, "send_tap", tap)
+    assert ra.play_again(client, timeout=5) is True
+    assert len(taps) == 1 and taps[0][0] == 541
+
+    client.last_frame = _screen()  # pas d'écran de fin : aucun tap, échec
+    assert ra.play_again(client, timeout=0.5) is False and len(taps) == 1
