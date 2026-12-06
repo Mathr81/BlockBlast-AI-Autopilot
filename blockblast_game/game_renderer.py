@@ -266,10 +266,6 @@ class BlockGameRenderer:
                                 fg = pygame.Rect(x, y, square, square)
                                 pygame.draw.rect(self.main_screen, self.theme["cell_border"], bg)
                                 pygame.draw.rect(self.main_screen, shape.color, fg)
-                    key = ["E", "R", "T"][idx]
-                    text = self.make_font(24).render(key, True, self.theme["ink"])
-                    rect = text.get_rect(center=(cx, centers[idx] - square * 1.5))
-                    self.main_screen.blit(text, rect)
 
     def draw_cursor(self):
         """Draw the chosen shape at the cursor position for human play."""

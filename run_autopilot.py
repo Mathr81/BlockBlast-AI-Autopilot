@@ -579,26 +579,6 @@ def main():
                 logging.info("[*] Attente distribution valide..."); time.sleep(0.5); continue
             consecutive_detection_failures = 0; skin_reset_done = False
 
-            s_read, b_read = read_scores(screenshot)
-            # le score ne baisse jamais en cours de partie : une baisse = mauvaise lecture,
-            # sauf effondrement (nouvelle partie, score ~0)
-            if s_read is not None and real_score is not None and s_read < real_score // 10:
-                logging.warning(f"[!] Score {s_read} << {real_score} : nouvelle partie ? Combo remis a 0.")
-                current_combo = mslc = 0; best_before = None; record_notified = False
-                recent_recs.clear(); last_off = None
-            if s_read is not None and (real_score is None or s_read >= real_score
-                                       or s_read < real_score // 10):
-                real_score = s_read
-            if b_read is not None and (real_best is None or b_read >= real_best):  # un record ne baisse jamais
-                real_best = b_read
-                if best_before is None:  # record déjà battu avant le début du suivi : pas de notif
-                    best_before = b_read
-                    record_notified = record_notified or (real_score is not None and real_score >= b_read)
-            if not record_notified and best_before and real_score is not None and real_score > best_before:
-                record_notified = True
-                logging.info(f"[RECORD] {real_score} > ancien record {best_before}")
-                notify_new_record(session_stats(), best_before, _encode_jpg(screenshot))
-
             if should_scan:
                 grid_crop = screenshot[GRID_Y:GRID_Y+GRID_H, GRID_X:GRID_X+GRID_W]
                 grid = extract_grid(grid_crop)
@@ -641,6 +621,29 @@ def main():
             think_total += elapsed; think_n += 1; think_max = max(think_max, elapsed)
             logging.info(f"[+] Plan: {len(planned)} coup(s) en {elapsed:.3f}s "
                          f"| Combo={current_combo} MSLC={mslc}")
+            # Score lu juste avant la 1re pose (image fraîche du flux, gratuite) : l'animation
+            # du compteur du tour précédent a eu le temps de la réflexion pour finir
+            raw = client.last_frame
+            score_shot = cv2.resize(raw, (1084, 2412)) if raw is not None else screenshot
+            s_read, b_read = read_scores(score_shot)
+            # le score ne baisse jamais en cours de partie : une baisse = mauvaise lecture,
+            # sauf effondrement (nouvelle partie, score ~0)
+            if s_read is not None and real_score is not None and s_read < real_score // 10:
+                logging.warning(f"[!] Score {s_read} << {real_score} : nouvelle partie ? Combo remis a 0.")
+                current_combo = mslc = 0; best_before = None; record_notified = False
+                recent_recs.clear(); last_off = None
+            if s_read is not None and (real_score is None or s_read >= real_score
+                                       or s_read < real_score // 10):
+                real_score = s_read
+            if b_read is not None and (real_best is None or b_read >= real_best):  # un record ne baisse jamais
+                real_best = b_read
+                if best_before is None:  # record déjà battu avant le début du suivi : pas de notif
+                    best_before = b_read
+                    record_notified = record_notified or (real_score is not None and real_score >= b_read)
+            if not record_notified and best_before and real_score is not None and real_score > best_before:
+                record_notified = True
+                logging.info(f"[RECORD] {real_score} > ancien record {best_before}")
+                notify_new_record(session_stats(), best_before, _encode_jpg(score_shot))
 
             if not planned:
                 logging.warning("[!] Aucun coup — recuperation...")
