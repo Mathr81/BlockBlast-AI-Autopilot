@@ -13,10 +13,7 @@ from autopilot.config import (
     REVIVE_PX1_X, REVIVE_PX1_Y, REVIVE_PX2_X, REVIVE_PX2_Y,
     REVIVE_GREEN_BGR, REVIVE_COLOR_THRESHOLD,
     REVIVE_CLICK_X, REVIVE_CLICK_Y,
-    SETTINGS_BTN_X, SETTINGS_BTN_Y,
-    DEFAULT_SKIN_BTN_X, DEFAULT_SKIN_BTN_Y,
-    CLOSE_SETTINGS_X, CLOSE_SETTINGS_Y,
-    SKIN_CHECK_X, SKIN_CHECK_Y, EXPECTED_BG_BGR, SKIN_COLOR_THRESHOLD,
+    BG_CHECK_X, BG_CHECK_Y, EXPECTED_BG_BGR, BG_COLOR_THRESHOLD,
 )
 
 _SCREEN_W = 1084
@@ -118,16 +115,9 @@ def handle_revive(client):
     send_tap(client, REVIVE_CLICK_X, REVIVE_CLICK_Y)
 
 
-def check_skin(screenshot):
-    """Retourne True si un skin alternatif est détecté (fond inattendu)."""
-    px = screenshot[SKIN_CHECK_Y, SKIN_CHECK_X]
+def background_changed(screenshot):
+    """True si le fond n'est pas celui de la partie : fin de partie, pub ou menu."""
+    px = screenshot[BG_CHECK_Y, BG_CHECK_X]
     return np.linalg.norm(
         px.astype(np.float32) - np.array(EXPECTED_BG_BGR, np.float32)
-    ) > SKIN_COLOR_THRESHOLD
-
-
-def reset_skin(client):
-    """Navigue dans les paramètres pour revenir au skin par défaut."""
-    send_tap(client, SETTINGS_BTN_X, SETTINGS_BTN_Y);    time.sleep(0.9)
-    send_tap(client, DEFAULT_SKIN_BTN_X, DEFAULT_SKIN_BTN_Y); time.sleep(0.7)
-    send_tap(client, CLOSE_SETTINGS_X, CLOSE_SETTINGS_Y); time.sleep(1.2)
+    ) > BG_COLOR_THRESHOLD

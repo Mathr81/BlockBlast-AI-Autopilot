@@ -57,15 +57,12 @@ ENABLE_LOGGING = True
 LOG_DIR        = "logs"  # par session : session_*.log + turns_*.jsonl (tours réels, données d'entraînement)
 
 # =====================================================================
-# SKIN (reset automatique si thème alternatif détecté)
+# FOND D'ÉCRAN : un autre fond = écran hors partie (fin de partie, pub, menu). Les skins sont
+# désactivés une fois pour toutes dans le jeu (réglage global, 6/12) : le bot ne clique jamais.
 # =====================================================================
-SKIN_CHECK_X = 25;  SKIN_CHECK_Y = 1565
-EXPECTED_BG_BGR      = [148, 83, 57]
-SKIN_COLOR_THRESHOLD = 30
-
-SETTINGS_BTN_X    = 982;  SETTINGS_BTN_Y    = 203
-DEFAULT_SKIN_BTN_X = 541; DEFAULT_SKIN_BTN_Y = 1772
-CLOSE_SETTINGS_X  = 932;  CLOSE_SETTINGS_Y  = 513
+BG_CHECK_X = 25;  BG_CHECK_Y = 1565
+EXPECTED_BG_BGR    = [148, 83, 57]
+BG_COLOR_THRESHOLD = 30
 
 # =====================================================================
 # REVIVE (détection automatique du bouton vert)

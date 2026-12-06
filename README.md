@@ -10,7 +10,7 @@ An AI autopilot that plays **Block Blast** autonomously on your Android phone vi
 - **Combo & MSLC tracking** — mirrors Block Blast's internal combo system
 - **Grid validation** — detects vision drift between turns and re-captures automatically
 - **Auto-revive handling** — detects and clicks through the revive screen automatically
-- **Skin detection** — resets to the default theme if an alternate skin is detected
+- **Unexpected-screen guard** — a different background (ad, menu, game over) pauses the bot without tapping anything (disable skins once in the game settings)
 - **Pygame live visualization** — mirrors the game state with move preview in real-time, plus a stats panel (score, record, points/min, combo, clear rate, thinking time…) and charts (score, combo, points per turn)
 - **Score read from the screen** — score and best score are read from the phone (digit templates, OpenCV)
 - **Real-game data** — every session writes `logs/session_*.log` and `logs/turns_*.jsonl` (one JSON line per turn: grid, pieces, moves, lines, score) for analysis and training

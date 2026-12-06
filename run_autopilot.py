@@ -51,7 +51,7 @@ from autopilot.planner import (
 )
 from autopilot.score_reader import read_scores
 from autopilot.control import (
-    check_revive, handle_revive, check_skin, reset_skin,
+    check_revive, handle_revive, background_changed,
     execute_move,
 )
 from blockblast_game.game_env import BlockGameEnv
@@ -495,7 +495,6 @@ def main():
     turn = 0; persisted_grid = None; manual_rescan = False; is_paused = False
     last_had_clears = False; last_had_all_clear = False
     last_clear_t = None       # instant du dernier efface (attente avant la pose suivante)
-    moved_this_run = False    # aucun clic de menu une fois la partie jouée par ce lancement
     current_combo = 0  # cumul de LIGNES effacees consecutivement (+=cleared par piece)
     mslc = 0           # blocs poses sans effacer, transmis entre tours
     max_combo = 0; total_clearings = 0
@@ -576,7 +575,6 @@ def main():
             "Points par tour": (hist["gain"], (60, 170, 90)),
         }
     consecutive_detection_failures = 0
-    skin_reset_done = False
     hand_left = False  # le dernier plan n'a pas pu poser toute la main : fin de partie probable
     game_over_notified = False
     stop_reason = "arret manuel"
@@ -654,23 +652,17 @@ def main():
                     env.reset(); persisted_grid = None
                     current_combo = 0; mslc = 0; break
 
-                if check_skin(screenshot):
+                if background_changed(screenshot):
                     # Une pièce ne rentrait plus et aucun Revive (qui remet persisted_grid à None) :
-                    # ce fond est l'écran « Best Score / Game Over », pas un skin -> aucun clic
+                    # ce fond est l'écran « Best Score / Game Over »
                     if hand_left and persisted_grid is not None:
                         game_ended = True; break
-                    # En pleine partie, un fond inattendu est presque toujours l'écran de fin (ou une pub) :
-                    # les clics du reset de skin y ont lancé une nouvelle partie (6/12) -> aucun clic
-                    if skin_reset_done or moved_this_run:
-                        logging.warning("[!] Ecran inattendu (fond different) : pause, aucun clic. "
-                                        "Reprenez avec ESPACE/P.")
-                        notify_ad_detected(turn, _encode_jpg(screenshot))
-                        is_paused = True; break
-                    logging.info("[!] Skin alternatif -> reset (une seule tentative).")
-                    reset_skin(client); skin_reset_done = True
-                    raw = client.last_frame
-                    if raw is not None:
-                        screenshot = cv2.resize(raw, (1084, 2412))
+                    # Sinon : pub, menu ou fin de partie inattendue -> pause, aucun clic
+                    # (des clics de menu y ont lancé une nouvelle partie le 6/12)
+                    logging.warning("[!] Ecran inattendu (fond different) : pause, aucun clic. "
+                                    "Reprenez avec ESPACE/P.")
+                    notify_ad_detected(turn, _encode_jpg(screenshot))
+                    is_paused = True; break
 
                 _, shapes, shape_centers = capture_and_extract(screenshot)
                 if not shapes_are_valid(shapes):
@@ -692,7 +684,7 @@ def main():
                     notify_ad_detected(turn, _encode_jpg(screenshot))
                     consecutive_detection_failures = 0
                 logging.info("[*] Attente distribution valide..."); time.sleep(0.5); continue
-            consecutive_detection_failures = 0; skin_reset_done = False
+            consecutive_detection_failures = 0
 
             if should_scan and keep_predicted:
                 grid = persisted_grid; manual_rescan = False
@@ -841,7 +833,6 @@ def main():
                 logging.info(f"  -> {step+1}/{len(planned)}: "
                              f"Slot{shape_idx+1}->({row},{col}) MSLC_sim={mslc_sim}")
                 execute_move(client, shape_idx, row, col, form, shape_centers)
-                moved_this_run = True
 
                 sim_grid, cleared = simulate_local_placement(sim_grid, form, row, col)
                 turn_rec["cleared"].append(cleared)
